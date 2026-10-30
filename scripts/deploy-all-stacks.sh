@@ -34,7 +34,7 @@ aws cloudformation deploy --template-file 4-STORAGE-STACK.yml --stack-name ${NAM
 echo "Deploying Compute stack (this will force instances to pull images)..."
 DEPLOY_TOKEN=$(date +%s)
 ARGS=(--template-file 3-COMPUTE-STACK.yml --stack-name ${NAME_TAG}-compute --region $REGION --capabilities CAPABILITY_IAM --parameter-overrides)
-ARGS+=(KeyName="$KEY_NAME" DBPassword="$DB_PASSWORD" DBAllocatedStorage="20" DeployToken="$DEPLOY_TOKEN")
+ARGS+=(NameTag=${NAME_TAG} KeyName="$KEY_NAME" DBPassword="$DB_PASSWORD" DBAllocatedStorage="20" DeployToken="$DEPLOY_TOKEN")
 if [ -n "$EXISTING_INSTANCE_PROFILE_NAME" ]; then
   ARGS+=(ExistingIamInstanceProfileName="$EXISTING_INSTANCE_PROFILE_NAME")
 fi

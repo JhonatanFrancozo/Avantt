@@ -16,6 +16,7 @@ set -euo pipefail
 #   DB_ALLOCATED_STORAGE (optional override)
 
 STACK_NAME=${STACK_NAME:-avantt-compute}
+NAME_TAG=${NAME_TAG:-grupo-01}
 REGION=${REGION:-us-east-1}
 KEY_NAME=${KEY_NAME:-}
 DB_PASSWORD=${DB_PASSWORD:-}
@@ -39,7 +40,7 @@ echo "Deploying CloudFormation stack $STACK_NAME to region $REGION (deploy token
 
 # Build deploy args so we can conditionally add the existing instance profile parameter
 ARGS=(--template-file 3-COMPUTE-STACK.yml --stack-name "$STACK_NAME" --region "$REGION" --capabilities CAPABILITY_IAM --parameter-overrides)
-ARGS+=(KeyName="$KEY_NAME" DBPassword="$DB_PASSWORD" DBAllocatedStorage="$DB_ALLOCATED_STORAGE" DeployToken="$DEPLOY_TOKEN")
+ARGS+=(NameTag="$NAME_TAG" KeyName="$KEY_NAME" DBPassword="$DB_PASSWORD" DBAllocatedStorage="$DB_ALLOCATED_STORAGE" DeployToken="$DEPLOY_TOKEN")
 
 if [ -n "$EXISTING_INSTANCE_PROFILE_NAME" ]; then
   ARGS+=(ExistingIamInstanceProfileName="$EXISTING_INSTANCE_PROFILE_NAME")
