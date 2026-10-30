@@ -35,12 +35,12 @@ Resources:
   SourceBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub grupo01-source-${AWS::AccountId}
+      BucketName: !Sub avantt-source-${AWS::AccountId}
 
   BronzeBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub grupo01-bronze-${AWS::AccountId}
+      BucketName: !Sub avantt-bronze-${AWS::AccountId}
       NotificationConfiguration:
         LambdaConfigurations:
           - Event: s3:ObjectCreated:*
@@ -49,7 +49,7 @@ Resources:
   SilverBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub grupo01-silver-${AWS::AccountId}
+      BucketName: !Sub avantt-silver-${AWS::AccountId}
       NotificationConfiguration:
         LambdaConfigurations:
           - Event: s3:ObjectCreated:*
@@ -58,7 +58,7 @@ Resources:
   GoldBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub grupo01-gold-${AWS::AccountId}
+      BucketName: !Sub avantt-gold-${AWS::AccountId}
 
   # =========================================================================
   # TÓPICO SNS
@@ -348,7 +348,7 @@ Resources:
       Action: lambda:InvokeFunction
       FunctionName: !GetAtt SilverLambda.Arn
       Principal: s3.amazonaws.com
-      SourceArn: !Sub arn:aws:s3:::grupo01-bronze-${AWS::AccountId}
+        SourceArn: !Sub arn:aws:s3:::avantt-bronze-${AWS::AccountId}
 
   PermissionInvokeGoldFromSilverS3:
     Type: AWS::Lambda::Permission
@@ -356,7 +356,7 @@ Resources:
       Action: lambda:InvokeFunction
       FunctionName: !GetAtt GoldLambda.Arn
       Principal: s3.amazonaws.com
-      SourceArn: !Sub arn:aws:s3:::grupo01-silver-${AWS::AccountId}
+        SourceArn: !Sub arn:aws:s3:::avantt-silver-${AWS::AccountId}
 
   Subscription:
     Type: AWS::SNS::Subscription
@@ -378,7 +378,7 @@ Resources:
   GlueCrawler:
     Type: AWS::Glue::Crawler
     Properties:
-      Name: grupo01-crawler
+      Name: avantt-crawler
       Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
       DatabaseName: !Ref GlueDatabase
       Targets:
@@ -391,7 +391,7 @@ Resources:
   AthenaWorkGroup:
     Type: AWS::Athena::WorkGroup
     Properties:
-      Name: grupo01-workgroup
+      Name: avantt-workgroup
       WorkGroupConfiguration:
         ResultConfiguration:
           OutputLocation: !Sub s3://${GoldBucket}/athena-results/
@@ -474,4 +474,4 @@ Outputs:
   GlueDatabaseName:
     Value: tarefas
   AthenaWorkGroupName:
-    Value: grupo01-workgroup
+    Value: avantt-workgroup

@@ -8,5 +8,5 @@ CREATE EXTERNAL TABLE tarefas.wide_table_tasks (
 ROW FORMAT DELIMITED
 FIELDS TERMINATED BY ','
 STORED AS TEXTFILE
-LOCATION 's3://grupo01-gold-672656967070/tasks_gold/'
+LOCATION 's3://avantt-gold-672656967070/tasks_gold/'
 TBLPROPERTIES ('skip.header.line.count'='1');
