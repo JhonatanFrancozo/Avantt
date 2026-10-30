@@ -81,3 +81,15 @@ Se quiser, eu também posso:
 1. Ajustar o SQL para não criar o banco (apenas criar tabelas em um DB existente).
 2. Gerar um script PowerShell específico para Windows.
 3. Preparar um fluxo para Aurora Serverless usando AWS Data API.
+
+Arquivo sem CREATE DATABASE/USE
+--------------------------------
+Um arquivo pronto para importação em um database já existente foi adicionado: `db/avantt_BD_v4.no_db.sql`.
+Use esse arquivo quando quiser importar diretamente em um DB já criado (evita a necessidade de permissões
+para CREATE DATABASE). Exemplo:
+
+  DB_HOST=<endpoint> DB_USER=avantt DB_PASSWORD=avantt DB_NAME=<existing_db> SKIP_DB_CREATE=1 bash scripts/import-db.sh
+
+Ou use o cliente mysql diretamente:
+
+  mysql -h <endpoint> -P 3306 -u avantt -p <existing_db> < db/avantt_BD_v4.no_db.sql
