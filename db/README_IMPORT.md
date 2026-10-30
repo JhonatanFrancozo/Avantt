@@ -1,0 +1,64 @@
+Importando db/avantt_BD_v4.sql para RDS (MySQL/MariaDB)
+===============================================
+
+Resumo
+------
+O arquivo db/avantt_BD_v4.sql foi adicionado ao repositório. Ele contém a definição do schema
+e inserts iniciais. O script scripts/import-db.sh facilita a importação em uma instância RDS
+(MySQL / MariaDB).
+
+Observação importante
+---------------------
+- O SQL foi escrito para MySQL/MariaDB (usa AUTO_INCREMENT, ENUM, CREATE DATABASE, CURDATE(), DATEDIFF, etc.).
+- Se sua RDS for PostgreSQL, o arquivo não é compatível e será necessário adaptar o schema.
+- Se sua RDS for Aurora Serverless (Data API), o processo de import é diferente — me avise e eu preparo um fluxo com aws-cli/SDK.
+
+Pré-requisitos
+--------------
+- Acesso de rede (seu IP ou instancia de CI deve estar liberado no security group da RDS).
+- Usuário com permissões para criar schema/tabelas (ou pelo menos permissões necessárias para executar o script).
+- Cliente mysql instalado localmente (ou Docker disponível).
+
+Usando o script (recomendado)
+-----------------------------
+1. Torne o script executável (opcional):
+
+   chmod +x scripts/import-db.sh
+
+2. Execute definindo as variáveis necessárias:
+
+   DB_HOST=<RDS_ENDPOINT> DB_USER=<user> DB_PASSWORD=<password> bash scripts/import-db.sh
+
+   Exemplos:
+   DB_HOST=mydb.xxxx.us-east-1.rds.amazonaws.com DB_USER=admin DB_PASSWORD=secret bash scripts/import-db.sh
+
+   Se não definir DB_USER/DB_PASSWORD o script irá pedir na execução (modo interativo).
+
+Usando o cliente mysql diretamente
+---------------------------------
+Se preferir usar o cliente mysql direto:
+
+  mysql -h <endpoint> -P 3306 -u <user> -p < db/avantt_BD_v4.sql
+
+Será pedido a senha na execução (ou use -p<senha> para passar inline — cuidado com histórico/processos).
+
+Usando Docker (quando não há cliente instalado)
+-----------------------------------------------
+Exemplo com imagem oficial (substitua variáveis):
+
+  docker run --rm -i mysql:8.0 \
+    sh -c 'exec mysql -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" -p"$DB_PASSWORD"' \
+    < db/avantt_BD_v4.sql
+
+No Windows/PowerShell a sintaxe é ligeiramente diferente — recomendo usar WSL ou Git Bash.
+
+Possíveis problemas e soluções rápidas
+-------------------------------------
+- Erro de permissão para CREATE DATABASE: o usuário não tem permissão para criar databases. Execute apenas dentro de um DB existente ou conceda privilégios.
+- Conexão recusada / timeout: verifique security group da RDS e se o endpoint/porta estão corretos.
+- Charset/collation: o script define utf8mb4; se sua instância tiver configuração diferente, adapte conforme necessário.
+
+Se quiser, eu também posso:
+1. Ajustar o SQL para não criar o banco (apenas criar tabelas em um DB existente).
+2. Gerar um script PowerShell específico para Windows.
+3. Preparar um fluxo para Aurora Serverless usando AWS Data API.
