@@ -1,10 +1,21 @@
 # Compute Stack - ALB, AutoScaling Groups (frontend/backend) e RDS (primary + read replica)
 # Serviços/recursos nesta pilha:
-# - Application Load Balancer
-# - Target Groups (frontend, backend)
-# - LaunchTemplate para instâncias (configurada para executar containers Docker)
-# - AutoScalingGroups (frontend + backend) com TargetTracking (CPU)
-# - RDS MySQL Primary + Read Replica
+# - Application Load Balancer (ALB) e Listeners
+# - Target Groups para frontend e backend
+# - LaunchTemplate para instâncias EC2 que executam containers Docker via user-data
+# - AutoScalingGroups para frontend e backend com TargetTracking (CPU) e UpdatePolicy para rolling updates
+# - RDS MySQL Primary e Read Replica
+# Parâmetros e comportamento relevante:
+# - NameTag (default: avantt) usado como prefixo para nomes de recursos
+# - ExistingIamInstanceProfileName (opcional): se informado, o template reutiliza esse Instance Profile
+#   em vez de criar um EC2 role/profile local. Use quando você já tiver um profile (LabRole) configurado.
+# - DeployToken: string usada para forçar alteração no user-data do LaunchTemplate; alterar o token
+#   (por exemplo utilizar timestamp) faz com que o LaunchTemplate mude e o ASG realize rolling update,
+#   garantindo que novas instâncias façam `docker pull` das imagens.
+# - As imagens Docker são hard-coded no user-data:
+#     - kevellyoliveira/avantt-front:latest
+#     - kevellyoliveira/avantt-backend:latest
+#   Recomenda-se usar tags de versão no lugar de `:latest` em ambientes de produção.
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Compute Stack - ALB, AutoScaling (frontend/backend) and RDS MySQL primary + read-replica.
 

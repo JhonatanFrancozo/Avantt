@@ -1,12 +1,15 @@
-# Network Stack - VPC multi-AZ, public/private subnets, IGW and routes (sem NAT Gateway)
+# Network Stack - VPC multi-AZ, sub-redes públicas/privadas, IGW e rotas (sem NAT Gateway)
 # Serviços/recursos nesta pilha:
 # - VPC
-# - InternetGateway
-# - PublicSubnetA / PublicSubnetB
-# - PrivateSubnetA / PrivateSubnetB
-# - PublicRouteTable
-# - PrivateRouteTable
-# - Route associations
+# - Internet Gateway (IGW)
+# - Sub-redes públicas (PublicSubnetA, PublicSubnetB)
+# - Sub-redes privadas (PrivateSubnetA, PrivateSubnetB)
+# - Tabelas de rota públicas e privadas
+# - Associações de rota e outputs com IDs exportados para uso por outras stacks
+# Parâmetros importantes:
+# - NameTag (default: avantt)
+# - AvailabilityZoneA / AvailabilityZoneB (padrão: us-east-1a/us-east-1b)
+# Observação: este template não cria um NAT Gateway; as sub-redes privadas não possuem rota 0.0.0.0/0 neste template.
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Network Stack - cria VPC multi-AZ, sub-redes públicas/privadas, IGW e tabelas de rota (NAT removido).
 

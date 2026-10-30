@@ -1,24 +1,15 @@
 # Serviços/recursos nesta pilha:
-# - SourceBucket
-# - BronzeBucket
-# - SilverBucket
-# - GoldBucket
-# - NotificationTopic (SNS)
-# - EmailSubscription, EmailSubscriptionKevelly, EmailSubscriptionJhonatan, EmailSubscriptionBruno, EmailSubscriptionJulia (SNS Subscriptions)
-# - BronzeLambda
-# - SilverLambda
-# - GoldLambda
-# - EmailLambda
-# - PermissionInvokeFromSNS
-# - PermissionInvokeSilverFromBronzeS3
-# - PermissionInvokeGoldFromSilverS3
-# - Subscription (SNS -> EmailLambda)
-# - GlueDatabase
-# - GlueCrawler
-# - AthenaWorkGroup
-# - BronzeLambdaErrorAlarm
-# - SilverLambdaErrorAlarm
-# - GoldLambdaErrorAlarm
+# - Buckets S3: Source, Bronze, Silver, Gold (prefixo controlado por BucketPrefix, default: avantt)
+# - Tópico SNS e subscriptions (para notificações e alertas por e-mail)
+# - Lambdas: Bronze, Silver, Gold e Email (as funções usam a role LabRole definida externamente: arn:aws:iam::${AWS::AccountId}:role/LabRole)
+# - Permissões para invocar Lambdas a partir de SNS e eventos S3
+# - Glue Database e Glue Crawler (para catalogação dos dados na Gold)
+# - Athena WorkGroup (configurado para gravar resultados em ${BucketPrefix}-gold/...)
+# - Alarmes CloudWatch para as Lambdas
+# Parâmetros importantes:
+# - NameTag (default: avantt) usado para nomear recursos como funções e tópicos
+# - BucketPrefix (default: avantt) controla o prefixo físico dos buckets S3 (ex.: ${BucketPrefix}-gold-<accountId>)
+# Observação: esvazie os buckets S3 antes de remover este stack, pois CloudFormation não remove buckets não vazios.
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Storage + Lambda + SNS com tratamento real para a Wide Table
 

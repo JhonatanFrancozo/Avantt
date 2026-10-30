@@ -1,9 +1,11 @@
-# Security Stack - security groups for ALB, frontend, backend and RDS
+# Security Stack - Security Groups para ALB, frontend, backend e RDS
 # Serviços/recursos nesta pilha:
-# - SecurityGroup (ALB)
-# - SecurityGroup (Frontend instances)
-# - SecurityGroup (Backend instances)
-# - SecurityGroup (RDS)
+# - Security Group (ALB)
+# - Security Group (instâncias frontend)
+# - Security Group (instâncias backend)
+# - Security Group (RDS)
+# Observação: os security groups referenciam a VPC criada pelo Network Stack via ImportValue
+# e usam NameTag como prefixo (default: avantt).
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Security Stack - cria security groups usados pelas aplicações, ALB e RDS.
 
