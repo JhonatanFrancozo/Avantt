@@ -61,6 +61,11 @@ Parameters:
     Type: Number
     Default: 8080
 
+  DeployToken:
+    Type: String
+    Default: ""
+    Description: "Token to force redeploy of LaunchTemplate and trigger image pull. Set to a timestamp (e.g. $(date +%s))."
+
   # RDS parameters
   DBName:
     Type: String
@@ -199,6 +204,8 @@ Resources:
             usermod -aG docker ec2-user || usermod -aG docker ubuntu || true
 
             # Frontend container (image hard-coded)
+            # write deploy token so changes to DeployToken cause LaunchTemplate to change
+            echo "DEPLOY_TOKEN=${DeployToken}" > /etc/stack-deploy-token || true
             docker rm -f frontend || true
             docker pull kevellyoliveira/avantt-front:latest || true
             docker run -d --restart unless-stopped --name frontend -p ${FrontendHostPort}:${FrontendContainerPort} kevellyoliveira/avantt-front:latest || true
@@ -232,6 +239,8 @@ Resources:
             usermod -aG docker ec2-user || usermod -aG docker ubuntu || true
 
             # Backend container (image hard-coded)
+            # write deploy token so changes to DeployToken cause LaunchTemplate to change
+            echo "DEPLOY_TOKEN=${DeployToken}" > /etc/stack-deploy-token || true
             docker rm -f backend || true
             docker pull kevellyoliveira/avantt-backend:latest || true
             docker run -d --restart unless-stopped --name backend -p ${BackendHostPort}:${BackendContainerPort} kevellyoliveira/avantt-backend:latest || true
@@ -256,6 +265,12 @@ Resources:
         - !Ref FrontTargetGroup
       HealthCheckType: ELB
       HealthCheckGracePeriod: 120
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MinInstancesInService: 1
+        MaxBatchSize: 1
+        PauseTime: PT0S
+        WaitOnResourceSignals: false
 
   # AutoScaling Group - Backend
   BackAutoScalingGroup:
@@ -277,6 +292,12 @@ Resources:
         - !Ref BackTargetGroup
       HealthCheckType: ELB
       HealthCheckGracePeriod: 120
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MinInstancesInService: 1
+        MaxBatchSize: 1
+        PauseTime: PT0S
+        WaitOnResourceSignals: false
 
   # Scaling policies (target tracking CPU) - frontend
   FrontTargetTrackingPolicy:
