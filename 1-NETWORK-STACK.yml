@@ -1,17 +1,46 @@
+# Network Stack - VPC multi-AZ, public/private subnets, IGW and routes (sem NAT Gateway)
+# Serviços/recursos nesta pilha:
+# - VPC
+# - InternetGateway
+# - PublicSubnetA / PublicSubnetB
+# - PrivateSubnetA / PrivateSubnetB
+# - PublicRouteTable
+# - PrivateRouteTable
+# - Route associations
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Network Stack
+Description: Network Stack - cria VPC multi-AZ, sub-redes públicas/privadas, IGW e tabelas de rota (NAT removido).
 
 Parameters:
   NameTag:
     Type: String
-    Default: grupo-01
+    Default: avantt
+  VpcCidr:
+    Type: String
+    Default: 10.0.0.0/16
+  PublicSubnetACidr:
+    Type: String
+    Default: 10.0.0.0/24
+  PrivateSubnetACidr:
+    Type: String
+    Default: 10.0.1.0/24
+  PublicSubnetBCidr:
+    Type: String
+    Default: 10.0.2.0/24
+  PrivateSubnetBCidr:
+    Type: String
+    Default: 10.0.3.0/24
+  AvailabilityZoneA:
+    Type: String
+    Default: us-east-1a
+  AvailabilityZoneB:
+    Type: String
+    Default: us-east-1b
 
 Resources:
-
   VPC:
     Type: AWS::EC2::VPC
     Properties:
-      CidrBlock: 10.0.0.0/16
+      CidrBlock: !Ref VpcCidr
       EnableDnsSupport: true
       EnableDnsHostnames: true
       Tags:
@@ -31,41 +60,49 @@ Resources:
       VpcId: !Ref VPC
       InternetGatewayId: !Ref InternetGateway
 
-  PublicSubnet:
+  PublicSubnetA:
     Type: AWS::EC2::Subnet
     Properties:
       VpcId: !Ref VPC
-      CidrBlock: 10.0.0.0/24
-      AvailabilityZone: us-east-1b
+      CidrBlock: !Ref PublicSubnetACidr
+      AvailabilityZone: !Ref AvailabilityZoneA
       MapPublicIpOnLaunch: true
       Tags:
         - Key: Name
-          Value: !Sub ${NameTag}-public-subnet
+          Value: !Sub ${NameTag}-public-subnet-a
 
-  PrivateSubnet:
+  PublicSubnetB:
     Type: AWS::EC2::Subnet
     Properties:
       VpcId: !Ref VPC
-      CidrBlock: 10.0.1.0/24
-      AvailabilityZone: us-east-1b
+      CidrBlock: !Ref PublicSubnetBCidr
+      AvailabilityZone: !Ref AvailabilityZoneB
+      MapPublicIpOnLaunch: true
       Tags:
         - Key: Name
-          Value: !Sub ${NameTag}-private-subnet
+          Value: !Sub ${NameTag}-public-subnet-b
 
-  NatEIP:
-    Type: AWS::EC2::EIP
-    DependsOn: AttachGateway
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
     Properties:
-      Domain: vpc
-
-  NatGateway:
-    Type: AWS::EC2::NatGateway
-    Properties:
-      AllocationId: !GetAtt NatEIP.AllocationId
-      SubnetId: !Ref PublicSubnet
+      VpcId: !Ref VPC
+      CidrBlock: !Ref PrivateSubnetACidr
+      AvailabilityZone: !Ref AvailabilityZoneA
       Tags:
         - Key: Name
-          Value: !Sub ${NameTag}-nat
+          Value: !Sub ${NameTag}-private-subnet-a
+
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: !Ref PrivateSubnetBCidr
+      AvailabilityZone: !Ref AvailabilityZoneB
+      Tags:
+        - Key: Name
+          Value: !Sub ${NameTag}-private-subnet-b
+
+  # NAT Gateway removido por solicitação. Sub-redes privadas não possuem rota 0.0.0.0/0 configurada neste template.
 
   PublicRouteTable:
     Type: AWS::EC2::RouteTable
@@ -80,10 +117,16 @@ Resources:
       DestinationCidrBlock: 0.0.0.0/0
       GatewayId: !Ref InternetGateway
 
-  PublicAssociation:
+  PublicSubnetARouteTableAssociation:
     Type: AWS::EC2::SubnetRouteTableAssociation
     Properties:
-      SubnetId: !Ref PublicSubnet
+      SubnetId: !Ref PublicSubnetA
+      RouteTableId: !Ref PublicRouteTable
+
+  PublicSubnetBRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetB
       RouteTableId: !Ref PublicRouteTable
 
   PrivateRouteTable:
@@ -91,31 +134,47 @@ Resources:
     Properties:
       VpcId: !Ref VPC
 
-  PrivateRoute:
-    Type: AWS::EC2::Route
-    Properties:
-      RouteTableId: !Ref PrivateRouteTable
-      DestinationCidrBlock: 0.0.0.0/0
-      NatGatewayId: !Ref NatGateway
+  # Nenhuma rota padrão para sub-rede privada (sem NAT)
 
-  PrivateAssociation:
+  PrivateSubnetARouteTableAssociation:
     Type: AWS::EC2::SubnetRouteTableAssociation
     Properties:
-      SubnetId: !Ref PrivateSubnet
+      SubnetId: !Ref PrivateSubnetA
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateSubnetBRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetB
       RouteTableId: !Ref PrivateRouteTable
 
 Outputs:
   VPCId:
+    Description: VPC id
     Value: !Ref VPC
     Export:
-      Name: grupo-01-vpc-id
+      Name: !Sub ${NameTag}-vpc-id
 
-  PublicSubnet:
-    Value: !Ref PublicSubnet
+  PublicSubnetAId:
+    Description: Public subnet A id
+    Value: !Ref PublicSubnetA
     Export:
-      Name: grupo-01-public-subnet
+      Name: !Sub ${NameTag}-public-subnet-a
 
-  PrivateSubnet:
-    Value: !Ref PrivateSubnet
+  PublicSubnetBId:
+    Description: Public subnet B id
+    Value: !Ref PublicSubnetB
     Export:
-      Name: grupo-01-private-subnet
+      Name: !Sub ${NameTag}-public-subnet-b
+
+  PrivateSubnetAId:
+    Description: Private subnet A id
+    Value: !Ref PrivateSubnetA
+    Export:
+      Name: !Sub ${NameTag}-private-subnet-a
+
+  PrivateSubnetBId:
+    Description: Private subnet B id
+    Value: !Ref PrivateSubnetB
+    Export:
+      Name: !Sub ${NameTag}-private-subnet-b

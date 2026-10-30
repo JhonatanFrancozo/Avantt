@@ -11,7 +11,7 @@ Description: Compute Stack - ALB, AutoScaling (frontend/backend) and RDS MySQL p
 Parameters:
   NameTag:
     Type: String
-    Default: grupo-01
+    Default: avantt
   KeyName:
     Type: AWS::EC2::KeyPair::KeyName
   AmiId:

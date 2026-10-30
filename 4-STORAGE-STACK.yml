@@ -1,10 +1,31 @@
+# Serviços/recursos nesta pilha:
+# - SourceBucket
+# - BronzeBucket
+# - SilverBucket
+# - GoldBucket
+# - NotificationTopic (SNS)
+# - EmailSubscription, EmailSubscriptionKevelly, EmailSubscriptionJhonatan, EmailSubscriptionBruno, EmailSubscriptionJulia (SNS Subscriptions)
+# - BronzeLambda
+# - SilverLambda
+# - GoldLambda
+# - EmailLambda
+# - PermissionInvokeFromSNS
+# - PermissionInvokeSilverFromBronzeS3
+# - PermissionInvokeGoldFromSilverS3
+# - Subscription (SNS -> EmailLambda)
+# - GlueDatabase
+# - GlueCrawler
+# - AthenaWorkGroup
+# - BronzeLambdaErrorAlarm
+# - SilverLambdaErrorAlarm
+# - GoldLambdaErrorAlarm
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Storage + Lambda + SNS com tratamento real para a Wide Table
 
 Parameters:
   NameTag:
     Type: String
-    Default: grupo-01
+    Default: avantt
 
 Resources:
 

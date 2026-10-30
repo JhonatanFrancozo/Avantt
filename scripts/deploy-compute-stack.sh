@@ -12,7 +12,7 @@ set -euo pipefail
 #
 # Variáveis de ambiente (podem ser setadas alternativamente no script):
 #   STACK_NAME (padrão: avantt-compute)
-#   NAME_TAG (padrão: grupo-01)
+#   NAME_TAG (padrão: avantt)
 #   REGION (padrão: us-east-1)
 #   KEY_NAME (obrigatório)
 #   DB_PASSWORD (obrigatório)
@@ -20,7 +20,7 @@ set -euo pipefail
 #   EXISTING_INSTANCE_PROFILE_NAME (opcional: nome do Instance Profile a reutilizar)
 
 STACK_NAME=${STACK_NAME:-avantt-compute}
-NAME_TAG=${NAME_TAG:-grupo-01}
+NAME_TAG=${NAME_TAG:-avantt}
 REGION=${REGION:-us-east-1}
 KEY_NAME=${KEY_NAME:-}
 DB_PASSWORD=${DB_PASSWORD:-}

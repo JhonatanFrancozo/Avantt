@@ -4,7 +4,7 @@ Implantação da infraestrutura
 -----------------------------
 Este repositório contém 4 templates CloudFormation: Network, Security, Storage e Compute. Para implantá-los na ordem correta e com valores padrão sensatos, use o script helper:
 
-  NAME_TAG=grupo-01 KEY_NAME=<sua-keypair> DB_PASSWORD=<senha-rds> [EXISTING_INSTANCE_PROFILE_NAME=<nome-do-instance-profile>] ./scripts/deploy-all-stacks.sh
+  NAME_TAG=avantt KEY_NAME=<sua-keypair> DB_PASSWORD=<senha-rds> [EXISTING_INSTANCE_PROFILE_NAME=<nome-do-instance-profile>] ./scripts/deploy-all-stacks.sh
 
 Observações:
 - Os scripts definem a região como `us-east-1` (os templates usam AZs padrão dessa região). Se precisar de outra região, ajuste os templates e parâmetros de AZ manualmente.
@@ -18,10 +18,10 @@ Observações:
 
 Exemplos de uso
 - Deploy completo (recomendado):
-  NAME_TAG=grupo-01 KEY_NAME=minha-chave DB_PASSWORD=MinhaSenha EXISTING_INSTANCE_PROFILE_NAME=LabInstanceProfile ./scripts/deploy-all-stacks.sh
+  NAME_TAG=avantt KEY_NAME=minha-chave DB_PASSWORD=MinhaSenha EXISTING_INSTANCE_PROFILE_NAME=LabInstanceProfile ./scripts/deploy-all-stacks.sh
 
 - Apenas o stack compute:
-  NAME_TAG=grupo-01 KEY_NAME=minha-chave DB_PASSWORD=MinhaSenha EXISTING_INSTANCE_PROFILE_NAME=LabInstanceProfile ./scripts/deploy-compute-stack.sh
+  NAME_TAG=avantt KEY_NAME=minha-chave DB_PASSWORD=MinhaSenha EXISTING_INSTANCE_PROFILE_NAME=LabInstanceProfile ./scripts/deploy-compute-stack.sh
 
 Se quiser, eu também posso:
 1. Alterar os templates para usar tags de imagem parametrizadas em vez de `:latest`.

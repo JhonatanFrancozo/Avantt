@@ -4,9 +4,9 @@ set -euo pipefail
 # Implanta todos os stacks na ordem (Network -> Security -> Storage -> Compute)
 # A região está fixa para us-east-1. Ajuste se precisar de outra região (os templates usam AZs padrão para us-east-1).
 # Uso:
-#   NAME_TAG=grupo-01 KEY_NAME=minha-chave DB_PASSWORD=MinhaSenha EXISTING_INSTANCE_PROFILE_NAME=LabInstanceProfile ./scripts/deploy-all-stacks.sh
+#   NAME_TAG=avantt KEY_NAME=minha-chave DB_PASSWORD=MinhaSenha EXISTING_INSTANCE_PROFILE_NAME=LabInstanceProfile ./scripts/deploy-all-stacks.sh
 
-NAME_TAG=${NAME_TAG:-grupo-01}
+NAME_TAG=${NAME_TAG:-avantt}
 REGION=us-east-1
 KEY_NAME=${KEY_NAME:-}
 DB_PASSWORD=${DB_PASSWORD:-}
