@@ -12,6 +12,12 @@ DB_HOST=${DB_HOST:-}
 DB_PORT=${DB_PORT:-3306}
 DB_USER=${DB_USER:-}
 DB_PASSWORD=${DB_PASSWORD:-}
+# Optional: target DB name (when importing into an existing DB)
+DB_NAME=${DB_NAME:-}
+# If set to 1/true, the script will skip the CREATE DATABASE / USE statements inside the SQL
+# and import only the objects into the DB specified by DB_NAME. Use this when you don't have
+# privileges to create a database on the RDS instance.
+SKIP_DB_CREATE=${SKIP_DB_CREATE:-0}
 
 usage() {
   cat <<EOF
@@ -25,6 +31,9 @@ Environment variables:
   DB_USER       DB user (optional; if not set you'll be prompted)
   DB_PASSWORD   DB password (optional; if not set you'll be prompted)
   SQL_FILE      Path to SQL file (default: db/avantt_BD_v4.sql)
+  DB_NAME       Optional target database name (when importing into an existing DB)
+  SKIP_DB_CREATE If set to 1 or true, the script will strip CREATE DATABASE / USE statements
+                from the SQL and import into DB_NAME (required when skipping DB creation).
 
 Examples:
   DB_HOST=mydb.xxxx.us-east-1.rds.amazonaws.com DB_USER=admin DB_PASSWORD=secret bash $0
@@ -71,12 +80,38 @@ fi
 
 echo "Importing $SQL_FILE -> $DB_HOST:$DB_PORT (user: ${DB_USER:-<empty>})"
 
-if [ -z "$DB_PASSWORD" ]; then
-  # Do not pass -p option so mysql will prompt (or use no password)
-  mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" < "$SQL_FILE"
+# Build mysql command base
+MYSQL_CMD=(mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER")
+if [ -n "$DB_PASSWORD" ]; then
+  MYSQL_CMD+=("-p$DB_PASSWORD")
+fi
+
+# If the user explicitly requested skipping DB creation, require DB_NAME
+if [ "$SKIP_DB_CREATE" = "1" ] || [ "$SKIP_DB_CREATE" = "true" ] || [ "$SKIP_DB_CREATE" = "TRUE" ]; then
+  if [ -z "$DB_NAME" ]; then
+    echo "ERROR: DB_NAME is required when SKIP_DB_CREATE is set."
+    exit 1
+  fi
+  MYSQL_CMD+=("-D" "$DB_NAME")
+
+  # Use awk to strip CREATE DATABASE ... ; block and any USE statements, then pipe into mysql
+  awk '
+    BEGIN{skip=0}
+    /^CREATE[[:space:]]+DATABASE/ { skip=1; next }
+    skip==1 { if(/;[[:space:]]*$/) { skip=0; next } else next }
+    /^USE[[:space:]]+/ { next }
+    { print }
+  ' "$SQL_FILE" | "${MYSQL_CMD[@]}"
+
 else
-  # pass password directly; note this may expose password in process list on some systems
-  mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" < "$SQL_FILE"
+  # If DB_NAME provided, pass it as default DB (mysql -D db)
+  if [ -n "$DB_NAME" ]; then
+    MYSQL_CMD+=("-D" "$DB_NAME")
+  fi
+
+  # Execute normally
+  # Note: using arrays to avoid word-splitting issues
+  "${MYSQL_CMD[@]}" < "$SQL_FILE"
 fi
 
 echo "Import completed."

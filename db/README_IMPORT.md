@@ -32,7 +32,24 @@ Usando o script (recomendado)
    Exemplos:
    DB_HOST=mydb.xxxx.us-east-1.rds.amazonaws.com DB_USER=admin DB_PASSWORD=secret bash scripts/import-db.sh
 
-   Se não definir DB_USER/DB_PASSWORD o script irá pedir na execução (modo interativo).
+  Se não definir DB_USER/DB_PASSWORD o script irá pedir na execução (modo interativo).
+
+Opção: importar dentro de um banco já existente
+----------------------------------------------
+Se você não tem permissão para criar databases na instância RDS (caso comum em ambientes restritos),
+é possível importar apenas as tabelas/objetos dentro de um banco já existente. Para isso:
+
+- Crie previamente um database (uma vez) usando um usuário com permissão (ou peça ao administrador).
+- Execute o script passando DB_NAME e ativando SKIP_DB_CREATE:
+
+  DB_HOST=<endpoint> DB_USER=<user> DB_PASSWORD=<pwd> DB_NAME=<existing_db> SKIP_DB_CREATE=1 bash scripts/import-db.sh
+
+O script vai filtrar as instruções CREATE DATABASE / USE do arquivo SQL e importar somente as
+criações de tabelas, índices, views e inserts para o database especificado em DB_NAME.
+
+Observação: se você fornecer DB_NAME, mas NÃO setar SKIP_DB_CREATE, o script tentará executar o SQL
+na ordem original (incluindo CREATE DATABASE). Se o usuário tiver permissão, a database será criada;
+caso contrário o comando falhará.
 
 Usando o cliente mysql diretamente
 ---------------------------------
