@@ -1,293 +1,360 @@
+# Compute Stack - ALB, AutoScaling Groups (frontend/backend) e RDS (primary + read replica)
+# Serviços/recursos nesta pilha:
+# - Application Load Balancer
+# - Target Groups (frontend, backend)
+# - LaunchTemplate para instâncias (configurada para executar containers Docker)
+# - AutoScalingGroups (frontend + backend) com TargetTracking (CPU)
+# - RDS MySQL Primary + Read Replica
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Compute Stack - Publica (n8n/Grafana) e Privada (MySQL)
+Description: Compute Stack - ALB, AutoScaling (frontend/backend) and RDS MySQL primary + read-replica.
 
 Parameters:
   NameTag:
     Type: String
     Default: grupo-01
-
   KeyName:
     Type: AWS::EC2::KeyPair::KeyName
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/amzn2-ami-hvm-x86_64-gp2
+
+  # Frontend ASG capacity and scaling
+  FrontMinCapacity:
+    Type: Number
+    Default: 1
+  FrontDesiredCapacity:
+    Type: Number
+    Default: 1
+  FrontMaxCapacity:
+    Type: Number
+    Default: 3
+  FrontTargetCPU:
+    Type: Number
+    Default: 70
+
+  # Backend ASG capacity and scaling
+  BackMinCapacity:
+    Type: Number
+    Default: 1
+  BackDesiredCapacity:
+    Type: Number
+    Default: 1
+  BackMaxCapacity:
+    Type: Number
+    Default: 3
+  BackTargetCPU:
+    Type: Number
+    Default: 70
+
+  # Container ports (images are hard-coded in the launch user-data)
+  FrontendHostPort:
+    Type: Number
+    Default: 80
+  FrontendContainerPort:
+    Type: Number
+    Default: 80
+
+  BackendHostPort:
+    Type: Number
+    Default: 8080
+  BackendContainerPort:
+    Type: Number
+    Default: 8080
+
+  # RDS parameters
+  DBName:
+    Type: String
+    Default: tarefas
+  DBUser:
+    Type: String
+    Default: labadmin
+  DBPassword:
+    Type: String
+    NoEcho: true
+    Description: "Senha do usuário do banco (fornecer ao criar a stack)."
+  DBInstanceClass:
+    Type: String
+    Default: db.t3.micro
+  DBAllocatedStorage:
+    Type: Number
+    Default: 20
 
 Resources:
-
-  # -------------------------------------------------------------------------
-  # INSTÂNCIA PÚBLICA (n8n + Grafana em t3.small)
-  # -------------------------------------------------------------------------
-  InstanciaPublica:
-    Type: AWS::EC2::Instance
-    DependsOn: InstanciaPrivada
+  # IAM role + profile for EC2 instances (necessário para SSM/CloudWatch)
+  EC2InstanceRole:
+    Type: AWS::IAM::Role
     Properties:
-      ImageId: ami-0ec10929233384c7f
-      InstanceType: t3.small
-      IamInstanceProfile: LabInstanceProfile
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
+        - arn:aws:iam::aws:policy/CloudWatchFullAccess
 
-      NetworkInterfaces:
-        - AssociatePublicIpAddress: true
-          DeviceIndex: 0
-          SubnetId: !ImportValue grupo-01-public-subnet
-          GroupSet:
-            - !ImportValue grupo-01-sg-id
+  EC2InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref EC2InstanceRole
 
-      KeyName: !Ref KeyName
+  # (VPC and subnets are imported via ImportValue where required)
 
-      Tags:
-        - Key: Name
-          Value: instancia-publica
+  # ALB
+  ApplicationLoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub ${NameTag}-alb
+      Scheme: internet-facing
+      Type: application
+      Subnets:
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-public-subnet-a'
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-public-subnet-b'
+      SecurityGroups:
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-sg-alb'
 
-      UserData:
-        Fn::Base64: !Sub |
-          #!/bin/bash
-          exec > /var/log/user-data.log 2>&1
+  FrontTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub ${NameTag}-tg-front
+      Port: !Ref FrontendHostPort
+      Protocol: HTTP
+      VpcId: !ImportValue
+        'Fn::Sub': '${NameTag}-vpc-id'
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /
+      TargetType: instance
 
-          apt-get update -y
-          apt-get install -y docker.io
-          apt-get install -y docker-compose-v2
+  BackTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub ${NameTag}-tg-back
+      Port: !Ref BackendHostPort
+      Protocol: HTTP
+      VpcId: !ImportValue
+        'Fn::Sub': '${NameTag}-vpc-id'
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /health
+      TargetType: instance
 
-          systemctl enable docker
-          systemctl start docker
-          usermod -aG docker ubuntu
+  ListenerHTTP:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref ApplicationLoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref FrontTargetGroup
 
-          mkdir -p /opt/projeto
+  # Rule: route /api/* to backend target group
+  ListenerRuleApi:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ListenerHTTP
+      Priority: 10
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref BackTargetGroup
+      Conditions:
+        - Field: path-pattern
+          Values:
+            - "/api/*"
 
-          cat <<'EOF' > /opt/projeto/docker-compose.yml
-          version: '3.8'
-
-          services:
-            grafana:
-              image: grafana/grafana:12.4.3
-              container_name: grafana
-              restart: always
-              ports:
-                - "3000:3000"
-              environment:
-                - GF_SECURITY_ADMIN_USER=admin
-                - GF_SECURITY_ADMIN_PASSWORD=admin123
-                - GF_INSTALL_PLUGINS=grafana-athena-datasource
-              volumes:
-                - grafana-storage:/var/lib/grafana
-
-            n8n:
-              image: n8nio/n8n
-              container_name: n8n
-              restart: always
-              ports:
-                - "5678:5678"
-              environment:
-                - N8N_HOST=0.0.0.0
-                - N8N_PORT=5678
-                - N8N_PROTOCOL=http
-                - N8N_SECURE_COOKIE=false
-              volumes:
-                - n8n_data:/home/node/.n8n
-
-          volumes:
-            grafana-storage:
-            n8n_data:
-          EOF
-
-          cat <<'EOF' > /opt/projeto/workflow.json
-          {
-            "name": "Automacao-S3-Source-to-Bronze",
-            "nodes": [
-              {
-                "parameters": {
-                  "rule": {
-                    "interval": [
-                      {
-                        "field": "hours",
-                        "interval": 1
-                      }
-                    ]
-                  }
-                },
-                "id": "1e2f3g4h-5i6j-7k8l-9m10-n11o12p13q14",
-                "name": "Schedule Trigger",
-                "type": "n8n-nodes-base.scheduleTrigger",
-                "typeVersion": 1.1,
-                "position": [250, 300]
-              },
-              {
-                "parameters": {
-                  "operation": "download",
-                  "bucketName": "grupo-01-source-865815610349",
-                  "fileKey": "dados.csv",
-                  "outputBinaryProperty": "data"
-                },
-                "id": "2e2f3g4h-5i6j-7k8l-9m10-n11o12p13q14",
-                "name": "AWS S3 - Download Source",
-                "type": "n8n-nodes-base.awsS3",
-                "typeVersion": 2,
-                "position": [480, 300]
-              },
-              {
-                "parameters": {
-                  "operation": "upload",
-                  "bucketName": "grupo-01-bronze-865815610349",
-                  "fileKey": "dados.csv",
-                  "fileName": "dados.csv",
-                  "binaryData": true,
-                  "binaryProperty": "data"
-                },
-                "id": "3e2f3g4h-5i6j-7k8l-9m10-n11o12p13q14",
-                "name": "AWS S3 - Upload Bronze",
-                "type": "n8n-nodes-base.awsS3",
-                "typeVersion": 2,
-                "position": [710, 300]
-              }
-            ],
-            "connections": {
-              "Schedule Trigger": {
-                "main": [
-                  [
-                    {
-                      "node": "AWS S3 - Download Source",
-                      "type": "main",
-                      "index": 0
-                    }
-                  ]
-                ]
-              },
-              "AWS S3 - Download Source": {
-                "main": [
-                  [
-                    {
-                      "node": "AWS S3 - Upload Bronze",
-                      "type": "main",
-                      "index": 0
-                    }
-                  ]
-                ]
-              }
-            },
-            "active": false
-          }
-          EOF
-
-          cd /opt/projeto
-          docker compose up -d
-
-          # Espera Grafana iniciar
-          for i in {1..30}; do
-          if curl -s http://localhost:3000/api/health | grep -q ok; then
-            break
-          fi
-          sleep 60
-          done
-
-          # Cria datasource Athena automaticamente
-          curl -X POST \
-          http://admin:admin123@localhost:3000/api/datasources \
-          -u admin:admin123 \
-          -H "Content-Type: application/json" \
-          -d '{
-            "name":"Athena",
-            "type":"grafana-athena-datasource",
-            "access":"proxy",
-            "isDefault":true,
-            "jsonData":{
-              "authType":"default",
-              "defaultRegion":"us-east-1",
-              "catalog":"AwsDataCatalog",
-              "database":"tarefas",
-              "workgroup":"grupo01-workgroup"
-            }
-          }'
-
-          for i in {1..30}; do
-            if curl -s http://localhost:5678/healthz | grep -q '"status":"ok"'; then
-              break
+  # LaunchTemplate for ASG instances - user data runs docker and starts containers if images provided
+  # Launch template for frontend instances
+  FrontLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub ${NameTag}-lt-front
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: t3.micro
+        KeyName: !Ref KeyName
+        IamInstanceProfile:
+          Name: !Ref EC2InstanceProfile
+        SecurityGroupIds:
+          - !ImportValue
+            'Fn::Sub': '${NameTag}-sg-front'
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash -xe
+            if command -v yum >/dev/null 2>&1; then
+              yum update -y || true
+              yum install -y docker || true
+            elif command -v apt-get >/dev/null 2>&1; then
+              apt-get update -y || true
+              apt-get install -y docker.io || true
             fi
-            sleep 5
-          done
+            systemctl enable docker || true
+            systemctl start docker || true
+            usermod -aG docker ec2-user || usermod -aG docker ubuntu || true
 
-          docker exec n8n n8n import:workflow --input=/opt/projeto/workflow.json
+            # Frontend container (image hard-coded)
+            docker rm -f frontend || true
+            docker pull kevellyoliveira/avantt-front:latest || true
+            docker run -d --restart unless-stopped --name frontend -p ${FrontendHostPort}:${FrontendContainerPort} kevellyoliveira/avantt-front:latest || true
 
-  # -------------------------------------------------------------------------
-  # SECURITY GROUP DO BANCO DE DADOS PRIVADO
-  # -------------------------------------------------------------------------
-  PrivateDatabaseSecurityGroup:
-    Type: AWS::EC2::SecurityGroup
+  # Launch template for backend instances
+  BackLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
     Properties:
-      GroupDescription: Security Group MySQL privado (Acesso apenas da VPC)
-      VpcId: !ImportValue grupo-01-vpc-id
-      SecurityGroupIngress:
-        - IpProtocol: tcp
-          FromPort: 3306
-          ToPort: 3306
-          CidrIp: 10.0.0.0/24 # Permite acesso da sub-rede pública
-        - IpProtocol: tcp
-          FromPort: 22
-          ToPort: 22
-          CidrIp: 10.0.0.0/24
-      Tags:
-        - Key: Name
-          Value: mysql-private-sg
+      LaunchTemplateName: !Sub ${NameTag}-lt-back
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: t3.micro
+        KeyName: !Ref KeyName
+        IamInstanceProfile:
+          Name: !Ref EC2InstanceProfile
+        SecurityGroupIds:
+          - !ImportValue
+            'Fn::Sub': '${NameTag}-sg-back'
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash -xe
+            if command -v yum >/dev/null 2>&1; then
+              yum update -y || true
+              yum install -y docker || true
+            elif command -v apt-get >/dev/null 2>&1; then
+              apt-get update -y || true
+              apt-get install -y docker.io || true
+            fi
+            systemctl enable docker || true
+            systemctl start docker || true
+            usermod -aG docker ec2-user || usermod -aG docker ubuntu || true
 
-  # -------------------------------------------------------------------------
-  # INSTÂNCIA PRIVADA (MySQL)
-  # -------------------------------------------------------------------------
-  InstanciaPrivada:
-    Type: AWS::EC2::Instance
+            # Backend container (image hard-coded)
+            docker rm -f backend || true
+            docker pull kevellyoliveira/avantt-backend:latest || true
+            docker run -d --restart unless-stopped --name backend -p ${BackendHostPort}:${BackendContainerPort} kevellyoliveira/avantt-backend:latest || true
+
+  # AutoScaling Group - Frontend
+  FrontAutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
     Properties:
-      ImageId: ami-0ec10929233384c7f
-      InstanceType: t3.micro
-      SubnetId: !ImportValue grupo-01-private-subnet
-      SecurityGroupIds:
-        - !Ref PrivateDatabaseSecurityGroup
-      KeyName: !Ref KeyName
-      IamInstanceProfile: LabInstanceProfile # Adicionado para permitir acesso via SSM
+      AutoScalingGroupName: !Sub ${NameTag}-asg-front
+      LaunchTemplate:
+        LaunchTemplateId: !Ref FrontLaunchTemplate
+        Version: !GetAtt FrontLaunchTemplate.LatestVersionNumber
+      MinSize: !Ref FrontMinCapacity
+      MaxSize: !Ref FrontMaxCapacity
+      DesiredCapacity: !Ref FrontDesiredCapacity
+      VPCZoneIdentifier:
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-public-subnet-a'
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-public-subnet-b'
+      TargetGroupARNs:
+        - !Ref FrontTargetGroup
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 120
 
-      Tags:
-        - Key: Name
-          Value: instancia-privada
+  # AutoScaling Group - Backend
+  BackAutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      AutoScalingGroupName: !Sub ${NameTag}-asg-back
+      LaunchTemplate:
+        LaunchTemplateId: !Ref BackLaunchTemplate
+        Version: !GetAtt BackLaunchTemplate.LatestVersionNumber
+      MinSize: !Ref BackMinCapacity
+      MaxSize: !Ref BackMaxCapacity
+      DesiredCapacity: !Ref BackDesiredCapacity
+      VPCZoneIdentifier:
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-public-subnet-a'
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-public-subnet-b'
+      TargetGroupARNs:
+        - !Ref BackTargetGroup
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 120
 
-      UserData:
-        Fn::Base64: !Sub |
-          #!/bin/bash
-          exec > /var/log/user-data.log 2>&1
+  # Scaling policies (target tracking CPU) - frontend
+  FrontTargetTrackingPolicy:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref FrontAutoScalingGroup
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ASGAverageCPUUtilization
+        TargetValue: !Ref FrontTargetCPU
 
-          apt-get update -y
-          apt-get install -y docker.io
-          apt-get install -y docker-compose-v2
+  # Scaling policies (target tracking CPU) - backend
+  BackTargetTrackingPolicy:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref BackAutoScalingGroup
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ASGAverageCPUUtilization
+        TargetValue: !Ref BackTargetCPU
 
-          systemctl enable docker
-          systemctl start docker
-          usermod -aG docker ubuntu
+  # RDS Subnet Group using private subnet from network stack
+  DBSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: !Sub ${NameTag} DB subnet group
+      SubnetIds:
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-private-subnet-a'
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-private-subnet-b'
 
-          mkdir -p /opt/mysql
+  # RDS Primary
+  PrimaryDB:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: !Sub ${NameTag}-db-primary
+      AllocatedStorage: !Ref DBAllocatedStorage
+      DBInstanceClass: !Ref DBInstanceClass
+      Engine: mysql
+      EngineVersion: 8.0
+      MasterUsername: !Ref DBUser
+      MasterUserPassword: !Ref DBPassword
+      DBName: !Ref DBName
+      VPCSecurityGroups:
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-sg-rds'
+      DBSubnetGroupName: !Ref DBSubnetGroup
+      PubliclyAccessible: false
+      MultiAZ: false
 
-          # Blindado com aspas simples para evitar falha no CloudFormation
-          cat <<'EOF' > /opt/mysql/docker-compose.yml
-          version: '3.8'
-          services:
-            mysql:
-              image: mysql:8
-              container_name: mysql
-              restart: always
-              ports:
-                - "3306:3306"
-              environment:
-                MYSQL_ROOT_PASSWORD: root123
-                MYSQL_DATABASE: n8n
-              volumes:
-                - mysql_data:/var/lib/mysql
-          volumes:
-            mysql_data:
-          EOF
-
-          cd /opt/mysql
-          docker compose up -d
+  # RDS Read Replica
+  ReadReplicaDB:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: !Sub ${NameTag}-db-replica
+      SourceDBInstanceIdentifier: !Ref PrimaryDB
+      DBInstanceClass: !Ref DBInstanceClass
 
 Outputs:
-  PrivateMySQLPrivateIP:
-    Description: IP privado da EC2 MySQL
-    Value: !GetAtt InstanciaPrivada.PrivateIp
+  LoadBalancerDNS:
+    Description: ALB DNS name
+    Value: !GetAtt ApplicationLoadBalancer.DNSName
 
-  PrivateMySQLInstanceId:
-    Description: Instance ID da EC2 privada
-    Value: !Ref InstanciaPrivada
-    
-  AvisoStack:
-    Description: Status da Stack
-    Value: Infraestrutura hibrida (Publica n8n + Privada MySQL) implantada com sucesso.
+  FrontTargetGroupArn:
+    Description: Frontend target group ARN
+    Value: !Ref FrontTargetGroup
+
+  BackTargetGroupArn:
+    Description: Backend target group ARN
+    Value: !Ref BackTargetGroup
+
+  PrimaryDBEndpoint:
+    Description: RDS primary endpoint
+    Value: !GetAtt PrimaryDB.Endpoint.Address
+
+  ReadReplicaEndpoint:
+    Description: RDS read replica endpoint
+    Value: !GetAtt ReadReplicaDB.Endpoint.Address
