@@ -10,8 +10,10 @@ set -euo pipefail
 SQL_FILE=${SQL_FILE:-db/avantt_BD_v4.sql}
 DB_HOST=${DB_HOST:-}
 DB_PORT=${DB_PORT:-3306}
-DB_USER=${DB_USER:-}
-DB_PASSWORD=${DB_PASSWORD:-}
+# Default credentials (per request)
+# WARNING: storing credentials in repository is insecure. These defaults were requested explicitly.
+DB_USER=${DB_USER:-avantt}
+DB_PASSWORD=${DB_PASSWORD:-avantt}
 # Optional: target DB name (when importing into an existing DB)
 DB_NAME=${DB_NAME:-}
 # If set to 1/true, the script will skip the CREATE DATABASE / USE statements inside the SQL

@@ -27,12 +27,14 @@ Usando o script (recomendado)
 
 2. Execute definindo as variáveis necessárias:
 
-   DB_HOST=<RDS_ENDPOINT> DB_USER=<user> DB_PASSWORD=<password> bash scripts/import-db.sh
+   DB_HOST=<RDS_ENDPOINT> bash scripts/import-db.sh
 
    Exemplos:
+   DB_HOST=mydb.xxxx.us-east-1.rds.amazonaws.com bash scripts/import-db.sh
    DB_HOST=mydb.xxxx.us-east-1.rds.amazonaws.com DB_USER=admin DB_PASSWORD=secret bash scripts/import-db.sh
 
-  Se não definir DB_USER/DB_PASSWORD o script irá pedir na execução (modo interativo).
+   Observação: por padrão (conforme solicitado), o script usa DB_USER=avantt e DB_PASSWORD=avantt se você
+   não sobrescrever essas variáveis. Mudar esses valores via variáveis de ambiente ainda funciona.
 
 Opção: importar dentro de um banco já existente
 ----------------------------------------------
