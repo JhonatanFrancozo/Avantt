@@ -20,6 +20,7 @@ REGION=${REGION:-us-east-1}
 KEY_NAME=${KEY_NAME:-}
 DB_PASSWORD=${DB_PASSWORD:-}
 DB_ALLOCATED_STORAGE=${DB_ALLOCATED_STORAGE:-20}
+EXISTING_INSTANCE_PROFILE_NAME=${EXISTING_INSTANCE_PROFILE_NAME:-}
 
 if [ -z "$KEY_NAME" ]; then
   echo "ERROR: KEY_NAME must be set. Example: KEY_NAME=my-key $0"
@@ -35,15 +36,15 @@ DEPLOY_TOKEN=$(date +%s)
 
 echo "Deploying CloudFormation stack $STACK_NAME to region $REGION (deploy token: $DEPLOY_TOKEN)"
 
-aws cloudformation deploy \
-  --template-file 3-COMPUTE-STACK.yml \
-  --stack-name "$STACK_NAME" \
-  --region "$REGION" \
-  --capabilities CAPABILITY_IAM \
-  --parameter-overrides \
-    KeyName="$KEY_NAME" \
-    DBPassword="$DB_PASSWORD" \
-    DBAllocatedStorage="$DB_ALLOCATED_STORAGE" \
-    DeployToken="$DEPLOY_TOKEN"
+
+# Build deploy args so we can conditionally add the existing instance profile parameter
+ARGS=(--template-file 3-COMPUTE-STACK.yml --stack-name "$STACK_NAME" --region "$REGION" --capabilities CAPABILITY_IAM --parameter-overrides)
+ARGS+=(KeyName="$KEY_NAME" DBPassword="$DB_PASSWORD" DBAllocatedStorage="$DB_ALLOCATED_STORAGE" DeployToken="$DEPLOY_TOKEN")
+
+if [ -n "$EXISTING_INSTANCE_PROFILE_NAME" ]; then
+  ARGS+=(ExistingIamInstanceProfileName="$EXISTING_INSTANCE_PROFILE_NAME")
+fi
+
+aws cloudformation deploy "${ARGS[@]}"
 
 echo "Deploy finished. If the stack updated the LaunchTemplate, ASG will perform a rolling update and new instances will pull image(s)."

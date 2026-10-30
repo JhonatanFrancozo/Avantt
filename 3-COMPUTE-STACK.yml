@@ -84,9 +84,19 @@ Parameters:
     Type: Number
     Default: 20
 
+  # Optional: use an existing IAM instance profile (e.g. one associated with your LabRole)
+  ExistingIamInstanceProfileName:
+    Type: String
+    Default: ""
+    Description: "Optional name of an existing IAM Instance Profile to use for EC2 instances. If provided, the template will not create a new EC2 role/profile."
+
+Conditions:
+  CreateEC2InstanceProfile: !Equals [ !Ref ExistingIamInstanceProfileName, "" ]
+
 Resources:
   # IAM role + profile for EC2 instances (necessário para SSM/CloudWatch)
   EC2InstanceRole:
+    Condition: CreateEC2InstanceProfile
     Type: AWS::IAM::Role
     Properties:
       AssumeRolePolicyDocument:
@@ -103,6 +113,7 @@ Resources:
         - arn:aws:iam::aws:policy/CloudWatchFullAccess
 
   EC2InstanceProfile:
+    Condition: CreateEC2InstanceProfile
     Type: AWS::IAM::InstanceProfile
     Properties:
       Roles:
@@ -185,7 +196,7 @@ Resources:
         InstanceType: t3.micro
         KeyName: !Ref KeyName
         IamInstanceProfile:
-          Name: !Ref EC2InstanceProfile
+          Name: !If [ CreateEC2InstanceProfile, !Ref EC2InstanceProfile, !Ref ExistingIamInstanceProfileName ]
         SecurityGroupIds:
           - !ImportValue
             'Fn::Sub': '${NameTag}-sg-front'
@@ -220,7 +231,7 @@ Resources:
         InstanceType: t3.micro
         KeyName: !Ref KeyName
         IamInstanceProfile:
-          Name: !Ref EC2InstanceProfile
+          Name: !If [ CreateEC2InstanceProfile, !Ref EC2InstanceProfile, !Ref ExistingIamInstanceProfileName ]
         SecurityGroupIds:
           - !ImportValue
             'Fn::Sub': '${NameTag}-sg-back'
