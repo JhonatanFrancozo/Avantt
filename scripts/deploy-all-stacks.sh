@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Deploy all stacks in order (Network -> Security -> Storage -> Compute)
-# Region is fixed to us-east-1. Adjust if you need another region but templates have AZ defaults for us-east-1.
-# Usage:
-#   NAME_TAG=grupo-01 KEY_NAME=my-key DB_PASSWORD=MyPass EXISTING_INSTANCE_PROFILE_NAME=LabInstanceProfile ./scripts/deploy-all-stacks.sh
+# Implanta todos os stacks na ordem (Network -> Security -> Storage -> Compute)
+# A região está fixa para us-east-1. Ajuste se precisar de outra região (os templates usam AZs padrão para us-east-1).
+# Uso:
+#   NAME_TAG=grupo-01 KEY_NAME=minha-chave DB_PASSWORD=MinhaSenha EXISTING_INSTANCE_PROFILE_NAME=LabInstanceProfile ./scripts/deploy-all-stacks.sh
 
 NAME_TAG=${NAME_TAG:-grupo-01}
 REGION=us-east-1
@@ -13,25 +13,25 @@ DB_PASSWORD=${DB_PASSWORD:-}
 EXISTING_INSTANCE_PROFILE_NAME=${EXISTING_INSTANCE_PROFILE_NAME:-}
 
 if [ -z "$KEY_NAME" ]; then
-  echo "ERROR: KEY_NAME must be set (EC2 keypair for compute stack)."
+  echo "ERRO: KEY_NAME deve ser informado (par chave EC2 para o stack compute)."
   exit 1
 fi
 
 if [ -z "$DB_PASSWORD" ]; then
-  echo "ERROR: DB_PASSWORD must be set (RDS master password)."
+  echo "ERRO: DB_PASSWORD deve ser informado (senha master do RDS)."
   exit 1
 fi
 
-echo "Deploying Network stack..."
+echo "Implantando stack de Network..."
 aws cloudformation deploy --template-file 1-NETWORK-STACK.yml --stack-name ${NAME_TAG}-network --region $REGION --parameter-overrides NameTag=${NAME_TAG}
 
-echo "Deploying Security stack..."
+echo "Implantando stack de Security..."
 aws cloudformation deploy --template-file 2-SECURITY-STACK.yml --stack-name ${NAME_TAG}-security --region $REGION --parameter-overrides NameTag=${NAME_TAG}
 
-echo "Deploying Storage stack..."
+echo "Implantando stack de Storage..."
 aws cloudformation deploy --template-file 4-STORAGE-STACK.yml --stack-name ${NAME_TAG}-storage --region $REGION --capabilities CAPABILITY_IAM --parameter-overrides NameTag=${NAME_TAG}
 
-echo "Deploying Compute stack (this will force instances to pull images)..."
+echo "Implantando stack de Compute (isso forçará as instâncias a puxarem as imagens)..."
 DEPLOY_TOKEN=$(date +%s)
 ARGS=(--template-file 3-COMPUTE-STACK.yml --stack-name ${NAME_TAG}-compute --region $REGION --capabilities CAPABILITY_IAM --parameter-overrides)
 ARGS+=(NameTag=${NAME_TAG} KeyName="$KEY_NAME" DBPassword="$DB_PASSWORD" DBAllocatedStorage="20" DeployToken="$DEPLOY_TOKEN")
