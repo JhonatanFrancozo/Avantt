@@ -26,6 +26,10 @@ Parameters:
   NameTag:
     Type: String
     Default: avantt
+  BucketPrefix:
+    Type: String
+    Default: avantt
+    Description: "Prefixo usado para nomear os buckets (ex.: avantt)."
 
 Resources:
 
@@ -35,12 +39,12 @@ Resources:
   SourceBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub avantt-source-${AWS::AccountId}
+      BucketName: !Sub ${BucketPrefix}-source-${AWS::AccountId}
 
   BronzeBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub avantt-bronze-${AWS::AccountId}
+      BucketName: !Sub ${BucketPrefix}-bronze-${AWS::AccountId}
       NotificationConfiguration:
         LambdaConfigurations:
           - Event: s3:ObjectCreated:*
@@ -49,7 +53,7 @@ Resources:
   SilverBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub avantt-silver-${AWS::AccountId}
+      BucketName: !Sub ${BucketPrefix}-silver-${AWS::AccountId}
       NotificationConfiguration:
         LambdaConfigurations:
           - Event: s3:ObjectCreated:*
@@ -58,7 +62,7 @@ Resources:
   GoldBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub avantt-gold-${AWS::AccountId}
+      BucketName: !Sub ${BucketPrefix}-gold-${AWS::AccountId}
 
   # =========================================================================
   # TÓPICO SNS
@@ -348,7 +352,7 @@ Resources:
       Action: lambda:InvokeFunction
       FunctionName: !GetAtt SilverLambda.Arn
       Principal: s3.amazonaws.com
-        SourceArn: !Sub arn:aws:s3:::avantt-bronze-${AWS::AccountId}
+        SourceArn: !Sub arn:aws:s3:::${BucketPrefix}-bronze-${AWS::AccountId}
 
   PermissionInvokeGoldFromSilverS3:
     Type: AWS::Lambda::Permission
@@ -356,7 +360,7 @@ Resources:
       Action: lambda:InvokeFunction
       FunctionName: !GetAtt GoldLambda.Arn
       Principal: s3.amazonaws.com
-        SourceArn: !Sub arn:aws:s3:::avantt-silver-${AWS::AccountId}
+        SourceArn: !Sub arn:aws:s3:::${BucketPrefix}-silver-${AWS::AccountId}
 
   Subscription:
     Type: AWS::SNS::Subscription
@@ -378,7 +382,7 @@ Resources:
   GlueCrawler:
     Type: AWS::Glue::Crawler
     Properties:
-      Name: avantt-crawler
+      Name: !Sub ${BucketPrefix}-crawler
       Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
       DatabaseName: !Ref GlueDatabase
       Targets:
@@ -391,7 +395,7 @@ Resources:
   AthenaWorkGroup:
     Type: AWS::Athena::WorkGroup
     Properties:
-      Name: avantt-workgroup
+      Name: !Sub ${BucketPrefix}-workgroup
       WorkGroupConfiguration:
         ResultConfiguration:
           OutputLocation: !Sub s3://${GoldBucket}/athena-results/
@@ -474,4 +478,4 @@ Outputs:
   GlueDatabaseName:
     Value: tarefas
   AthenaWorkGroupName:
-    Value: avantt-workgroup
+    Value: !Sub ${BucketPrefix}-workgroup

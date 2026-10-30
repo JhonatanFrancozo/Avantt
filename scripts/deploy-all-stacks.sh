@@ -8,6 +8,7 @@ set -euo pipefail
 
 NAME_TAG=${NAME_TAG:-avantt}
 REGION=us-east-1
+BUCKET_PREFIX=${BUCKET_PREFIX:-$NAME_TAG}
 KEY_NAME=${KEY_NAME:-}
 DB_PASSWORD=${DB_PASSWORD:-}
 EXISTING_INSTANCE_PROFILE_NAME=${EXISTING_INSTANCE_PROFILE_NAME:-}
@@ -29,7 +30,7 @@ echo "Implantando stack de Security..."
 aws cloudformation deploy --template-file 2-SECURITY-STACK.yml --stack-name ${NAME_TAG}-security --region $REGION --parameter-overrides NameTag=${NAME_TAG}
 
 echo "Implantando stack de Storage..."
-aws cloudformation deploy --template-file 4-STORAGE-STACK.yml --stack-name ${NAME_TAG}-storage --region $REGION --capabilities CAPABILITY_IAM --parameter-overrides NameTag=${NAME_TAG}
+aws cloudformation deploy --template-file 4-STORAGE-STACK.yml --stack-name ${NAME_TAG}-storage --region $REGION --capabilities CAPABILITY_IAM --parameter-overrides NameTag=${NAME_TAG} BucketPrefix=${BUCKET_PREFIX}
 
 echo "Implantando stack de Compute (isso forçará as instâncias a puxarem as imagens)..."
 DEPLOY_TOKEN=$(date +%s)
