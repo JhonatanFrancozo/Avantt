@@ -159,6 +159,17 @@ CREATE TABLE projeto (
         REFERENCES cliente(id)
 );
 
+ALTER TABLE projeto
+ADD COLUMN criado_por_id INT NULL AFTER organizacao_id,
+ADD COLUMN aviso_prazo_enviado_para DATE NULL AFTER data_fim;
+
+ALTER TABLE projeto
+ADD CONSTRAINT fk_projeto_criado_por
+FOREIGN KEY (criado_por_id)
+REFERENCES usuario(id);
+
+DESCRIBE projeto;
+
 
 -- ============================================================
 -- 6. PROJETO_USUARIO
@@ -1632,12 +1643,160 @@ FROM PROJETO
 ORDER BY ID;
   
   
-  select * from usuario;
+  select * from projeto;
   
 DELETE FROM usuario
 WHERE ID = 17;
 
+SELECT
+    id,
+    nome,
+    email,
+    organizacao_id,
+    is_ativo
+FROM usuario
+WHERE email = 'empresaempresaX25@gmail.com';
 
+SELECT
+    id,
+    nome,
+    organizacao_id,
+    status
+FROM projeto
+WHERE organizacao_id = 5;
+
+SELECT
+    id,
+    nome,
+    organizacao_id,
+    status
+FROM projeto
+ORDER BY id;
+
+SELECT id, nome
+FROM perfil
+ORDER BY id;
+
+SELECT
+    u.id,
+    u.nome,
+    u.email,
+    u.organizacao_id,
+    u.perfil_id,
+    p.nome AS perfil,
+    u.cargo,
+    u.papel
+FROM usuario u
+LEFT JOIN perfil p ON p.id = u.perfil_id
+ORDER BY u.id;
+
+SELECT
+    U.ID,
+    U.NOME,
+    U.EMAIL,
+    U.ORGANIZACAO_ID,
+    U.PERFIL_ID,
+    P.NOME AS PERFIL
+FROM USUARIO U
+LEFT JOIN PERFIL P ON P.ID = U.PERFIL_ID
+WHERE U.EMAIL = 'empresaempresax25@gmail.com';
+
+SELECT
+    ORGANIZACAO_ID,
+    COUNT(*) AS QUANTIDADE_PROJETOS
+FROM PROJETO
+GROUP BY ORGANIZACAO_ID
+ORDER BY ORGANIZACAO_ID;
+
+SELECT *
+FROM ORGANIZACAO
+WHERE ID = 5;
+
+SELECT
+    id,
+    nome_fantasia,
+    razao_social,
+    cnpj,
+    email,
+    is_ativo
+FROM organizacao
+WHERE id IN (1, 2, 3, 4, 5)
+ORDER BY id;
+
+SELECT
+    id,
+    organizacao_id
+FROM projeto
+ORDER BY organizacao_id, id;
+
+DESCRIBE ORGANIZACAO;
+
+select * from usuario;
+
+SELECT
+    projeto_id,
+    usuario_id,
+    papel
+FROM projeto_usuario
+ORDER BY usuario_id, projeto_id;
+
+SELECT
+    pu.projeto_id,
+    pu.usuario_id,
+    pu.papel,
+    p.organizacao_id,
+    p.nome
+FROM projeto_usuario pu
+INNER JOIN projeto p
+    ON p.id = pu.projeto_id
+WHERE pu.usuario_id = SEU_ID;
+
+
+SELECT
+    u.id AS usuario_id,
+    u.nome,
+    u.email,
+    u.organizacao_id AS organizacao_usuario,
+    u.perfil_id,
+    pf.nome AS perfil,
+    p.id AS projeto_id,
+    p.nome AS projeto,
+    p.organizacao_id AS organizacao_projeto
+FROM usuario u
+LEFT JOIN perfil pf
+    ON pf.id = u.perfil_id
+LEFT JOIN projeto_usuario pu
+    ON pu.usuario_id = u.id
+LEFT JOIN projeto p
+    ON p.id = pu.projeto_id
+WHERE u.id = 18;
+
+
+select * from usuario;
+SELECT * FROM status_tarefa ORDER BY id;
+
+
+SELECT
+    id,
+    projeto_id,
+    nome,
+    data_inicio,
+    data_fim,
+    progresso
+FROM sprint
+ORDER BY projeto_id, nome, id;
+
+SELECT
+    s.id AS sprint_id,
+    s.nome AS sprint,
+    s.projeto_id,
+    t.id AS tarefa_id,
+    t.titulo AS tarefa,
+    st.nome AS status
+FROM sprint s
+LEFT JOIN tarefa t ON t.sprint_id = s.id
+LEFT JOIN status_tarefa st ON st.id = t.status_id
+ORDER BY s.projeto_id, s.id, t.id;
 -- ============================================================
 -- FIM DO SCRIPT
 -- ============================================================
