@@ -5,13 +5,14 @@
 # - Sub-redes públicas (PublicSubnetA, PublicSubnetB)
 # - Sub-redes privadas (PrivateSubnetA, PrivateSubnetB)
 # - Tabelas de rota públicas e privadas
+# - Endpoint Gateway do S3 para acesso privado das sub-redes privadas
 # - Associações de rota e outputs com IDs exportados para uso por outras stacks
 # Parâmetros importantes:
 # - NameTag (default: avantt)
 # - AvailabilityZoneA / AvailabilityZoneB (padrão: us-east-1a/us-east-1b)
-# Observação: este template não cria um NAT Gateway; as sub-redes privadas não possuem rota 0.0.0.0/0 neste template.
+# Observação: não há NAT Gateway. O acesso privado ao S3 é feito pelo VPC Gateway Endpoint.
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Network Stack - cria VPC multi-AZ, sub-redes públicas/privadas, IGW e tabelas de rota (NAT removido).
+Description: Network Stack - VPC multi-AZ, sub-redes públicas/privadas, IGW e endpoint privado para S3.
 
 Parameters:
   NameTag:
@@ -150,6 +151,15 @@ Resources:
     Properties:
       SubnetId: !Ref PrivateSubnetB
       RouteTableId: !Ref PrivateRouteTable
+
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Gateway
+      VpcId: !Ref VPC
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.s3
+      RouteTableIds:
+        - !Ref PrivateRouteTable
 
 Outputs:
   VPCId:

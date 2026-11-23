@@ -12,6 +12,7 @@ BUCKET_PREFIX=${BUCKET_PREFIX:-$NAME_TAG}
 KEY_NAME=${KEY_NAME:-}
 DB_PASSWORD=${DB_PASSWORD:-}
 EXISTING_INSTANCE_PROFILE_NAME=${EXISTING_INSTANCE_PROFILE_NAME:-}
+EXISTING_RDS_EXPORT_LAMBDA_ROLE_ARN=${EXISTING_RDS_EXPORT_LAMBDA_ROLE_ARN:-}
 
 if [ -z "$KEY_NAME" ]; then
   echo "ERRO: KEY_NAME deve ser informado (par chave EC2 para o stack compute)."
@@ -32,12 +33,28 @@ aws cloudformation deploy --template-file 2-SECURITY-STACK.yml --stack-name ${NA
 echo "Implantando stack de Storage..."
 aws cloudformation deploy --template-file 4-STORAGE-STACK.yml --stack-name ${NAME_TAG}-storage --region $REGION --capabilities CAPABILITY_IAM --parameter-overrides NameTag=${NAME_TAG} BucketPrefix=${BUCKET_PREFIX}
 
+ARTIFACT_BUCKET=$(aws cloudformation describe-stacks \
+  --stack-name ${NAME_TAG}-storage \
+  --region $REGION \
+  --query "Stacks[0].Outputs[?OutputKey=='LambdaArtifactBucketName'].OutputValue | [0]" \
+  --output text)
+if [ -z "$ARTIFACT_BUCKET" ] || [ "$ARTIFACT_BUCKET" = "None" ]; then
+  echo "ERRO: não foi possível obter o bucket de artefatos do stack Storage."
+  exit 1
+fi
+
+echo "Empacotando a Lambda de exportação do RDS..."
+RDS_EXPORT_CODE_KEY=$(bash ./scripts/package-rds-export.sh "$ARTIFACT_BUCKET" "$REGION")
+
 echo "Implantando stack de Compute (isso forçará as instâncias a puxarem as imagens)..."
 DEPLOY_TOKEN=$(date +%s)
 ARGS=(--template-file 3-COMPUTE-STACK.yml --stack-name ${NAME_TAG}-compute --region $REGION --capabilities CAPABILITY_IAM --parameter-overrides)
-ARGS+=(NameTag=${NAME_TAG} KeyName="$KEY_NAME" DBPassword="$DB_PASSWORD" DBAllocatedStorage="20" DeployToken="$DEPLOY_TOKEN")
+ARGS+=(NameTag=${NAME_TAG} KeyName="$KEY_NAME" DBPassword="$DB_PASSWORD" DBAllocatedStorage="20" DeployToken="$DEPLOY_TOKEN" RdsExportCodeKey="$RDS_EXPORT_CODE_KEY")
 if [ -n "$EXISTING_INSTANCE_PROFILE_NAME" ]; then
   ARGS+=(ExistingIamInstanceProfileName="$EXISTING_INSTANCE_PROFILE_NAME")
+fi
+if [ -n "$EXISTING_RDS_EXPORT_LAMBDA_ROLE_ARN" ]; then
+  ARGS+=(ExistingRdsExportLambdaRoleArn="$EXISTING_RDS_EXPORT_LAMBDA_ROLE_ARN")
 fi
 aws cloudformation deploy "${ARGS[@]}"
 

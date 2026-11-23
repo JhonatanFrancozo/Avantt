@@ -1,17 +1,17 @@
 # Serviços/recursos nesta pilha:
-# - Buckets S3: Source, Bronze, Silver, Gold (prefixo controlado por BucketPrefix, default: avantt)
+# - Buckets S3: Bronze, Silver, Gold e artefatos Lambda (prefixo BucketPrefix)
 # - Tópico SNS e subscriptions (para notificações e alertas por e-mail)
-# - Lambdas: Bronze, Silver, Gold e Email (as funções usam a role LabRole definida externamente: arn:aws:iam::${AWS::AccountId}:role/LabRole)
+# - Lambdas: Silver, Gold e Email (a exportação do RDS é executada pela pilha Compute)
 # - Permissões para invocar Lambdas a partir de SNS e eventos S3
 # - Glue Database e Glue Crawler (para catalogação dos dados na Gold)
 # - Athena WorkGroup (configurado para gravar resultados em ${BucketPrefix}-gold/...)
 # - Alarmes CloudWatch para as Lambdas
 # Parâmetros importantes:
 # - NameTag (default: avantt) usado para nomear recursos como funções e tópicos
-# - BucketPrefix (default: avantt) controla o prefixo físico dos buckets S3 (ex.: ${BucketPrefix}-gold-<accountId>)
+# - BucketPrefix (default: avantt) controla o prefixo físico dos buckets S3
 # Observação: esvazie os buckets S3 antes de remover este stack, pois CloudFormation não remove buckets não vazios.
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Storage + Lambda + SNS com tratamento real para a Wide Table
+Description: Storage + Lambda + SNS para o pipeline analítico Bronze, Silver e Gold
 
 Parameters:
   NameTag:
@@ -27,33 +27,87 @@ Resources:
   # =========================================================================
   # BUCKETS S3
   # =========================================================================
-  SourceBucket:
-    Type: AWS::S3::Bucket
-    Properties:
-      BucketName: !Sub ${BucketPrefix}-source-${AWS::AccountId}
-
   BronzeBucket:
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Sub ${BucketPrefix}-bronze-${AWS::AccountId}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
       NotificationConfiguration:
         LambdaConfigurations:
           - Event: s3:ObjectCreated:*
             Function: !GetAtt SilverLambda.Arn
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: exports/
+                  - Name: suffix
+                    Value: .csv
+    DependsOn:
+      - PermissionInvokeSilverFromBronzeS3
+
+  LambdaArtifactBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${BucketPrefix}-lambda-artifacts-${AWS::AccountId}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
 
   SilverBucket:
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Sub ${BucketPrefix}-silver-${AWS::AccountId}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
       NotificationConfiguration:
         LambdaConfigurations:
           - Event: s3:ObjectCreated:*
             Function: !GetAtt GoldLambda.Arn
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: exports/
+                  - Name: suffix
+                    Value: .csv
+    DependsOn:
+      - PermissionInvokeGoldFromSilverS3
 
   GoldBucket:
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Sub ${BucketPrefix}-gold-${AWS::AccountId}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
 
   # =========================================================================
   # TÓPICO SNS
@@ -90,58 +144,17 @@ Resources:
       TopicArn: !Ref NotificationTopic
       Protocol: email
       Endpoint: bruno.milici@sptech.school
-  
+
   EmailSubscriptionJulia:
     Type: AWS::SNS::Subscription
     Properties:
       TopicArn: !Ref NotificationTopic
       Protocol: email
       Endpoint: julia.oliveira@sptech.school
-      
+
   # =========================================================================
   # LAMBDA FUNCTIONS (CÓDIGOS E CAPACIDADES ATUALIZADAS)
   # =========================================================================
-  
-  # --- BRONZE LAMBDA ---
-  BronzeLambda:
-    Type: AWS::Lambda::Function
-    Properties:
-      FunctionName: !Sub ${NameTag}-bronze-function
-      Runtime: python3.12
-      Handler: index.lambda_handler
-      Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
-      MemorySize: 128
-      Timeout: 60
-      Environment:
-        Variables:
-          BRONZE_BUCKET: !Ref BronzeBucket
-      Code:
-        ZipFile: |
-          import json
-          import boto3
-          import urllib.parse
-          import os
-
-          s3 = boto3.client('s3')
-          DESTINO_BRONZE = os.environ['BRONZE_BUCKET']
-
-          def lambda_handler(event, context):
-              print("--- CAMADA BRONZE ACTIVADA ---")
-              try:
-                  source_bucket = event['Records'][0]['s3']['bucket']['name']
-                  file_key = urllib.parse.unquote_plus(event['Records'][0]['s3']['object']['key'])
-                  
-                  print(f"Copiando {file_key} de {source_bucket} para o bucket Bronze: {DESTINO_BRONZE}")
-
-                  s3.copy_object(
-                      CopySource={'Bucket': source_bucket, 'Key': file_key},
-                      Bucket=DESTINO_BRONZE,
-                      Key=file_key
-                  )
-                  return {"statusCode": 200, "body": "Arquivo movido com sucesso para a camada Bronze"}
-              except Exception as e:
-                  print(f"Erro na BronzeLambda: {str(e)}")
-                  raise e
 
   # --- SILVER LAMBDA ---
   SilverLambda:
@@ -176,10 +189,10 @@ Resources:
 
                   response = s3.get_object(Bucket=source_bucket, Key=file_key)
                   content  = response['Body'].read().decode('utf-8')
-                  
+
                   reader = csv.DictReader(io.StringIO(content), skipinitialspace=True)
                   fieldnames = [str(h).strip() for h in reader.fieldnames] if reader.fieldnames else []
-                  
+
                   rows_tratadas = []
                   for row in reader:
                       row_limpa = {str(k).strip(): str(v).strip() for k, v in row.items() if k is not None}
@@ -232,7 +245,7 @@ Resources:
           GOLD_BUCKET = os.environ['GOLD_BUCKET']
 
           def lambda_handler(event, context):
-              print("Processando camada Gold - Agregando a Wide Table Real")
+              print("Processando camada Gold - agregando métricas de projetos e tarefas")
               try:
                   source_bucket = event['Records'][0]['s3']['bucket']['name']
                   file_key = urllib.parse.unquote_plus(event['Records'][0]['s3']['object']['key'])
@@ -251,42 +264,50 @@ Resources:
                   projetos = {}
                   for row in rows:
                       row_limpa = {str(k).strip(): str(v).strip() for k, v in row.items() if k is not None}
-                      projeto = row_limpa.get('project_name') or row_limpa.get('project_key')
-                      
-                      if not projeto or projeto == 'None' or projeto == '':
-                          projeto = 'desconhecido'
+                      project_id = row_limpa.get('project_id', '')
+                      project_name = row_limpa.get('project_name', '') or 'desconhecido'
+                      project_key = project_id or project_name
 
                       try:
-                          minutos_valores = row_limpa.get('total_tempo_logado_minutos')
-                          minutos = float(minutos_valores) if minutos_valores and minutos_valores != 'None' else 0.0
+                          estimated_hours = float(row_limpa.get('task_estimated_hours') or 0)
                       except ValueError:
-                          minutos = 0.0
-                      
-                      status_proj = str(row_limpa.get('status_projeto', '')).lower()
-                      atrasado = 1 if 'atrasado' in status_proj else 0
+                          estimated_hours = 0.0
 
-                      if projeto not in projetos:
-                          projetos[projeto] = {
-                              'project': projeto,
+                      if project_key not in projetos:
+                          projetos[project_key] = {
+                              'project_id': project_id,
+                              'project': project_name,
+                              'project_status': row_limpa.get('project_status', ''),
                               'total_tarefas': 0,
-                              'total_minutos': 0.0,
-                              'projetos_atrasados': 0,
+                              'total_horas_estimadas': 0.0,
+                              'tarefas_atrasadas': 0,
                               'data_processamento': datetime.utcnow().strftime('%Y-%m-%d')
                           }
-                      
-                      projetos[projeto]['total_tarefas']     += 1
-                      projetos[projeto]['total_minutos']     += minutos
-                      projetos[projeto]['projetos_atrasados'] += atrasado
+
+                      projetos[project_key]['total_tarefas'] += 1
+                      projetos[project_key]['total_horas_estimadas'] += estimated_hours
+                      projetos[project_key]['tarefas_atrasadas'] += int(
+                          row_limpa.get('task_is_overdue', '0') == '1'
+                      )
 
                   gold_output = io.StringIO()
-                  campos = ['project', 'total_tarefas', 'total_minutos', 'projetos_atrasados', 'data_processamento']
-                            
+                  campos = [
+                      'project_id',
+                      'project',
+                      'project_status',
+                      'total_tarefas',
+                      'total_horas_estimadas',
+                      'tarefas_atrasadas',
+                      'data_processamento'
+                  ]
+
                   writer = csv.DictWriter(gold_output, fieldnames=campos)
                   writer.writeheader()
                   writer.writerows(projetos.values())
 
-                  gold_key = file_key.replace('.csv', '_gold.csv')
-                  
+                  base_name = os.path.basename(file_key)
+                  gold_key = f"tasks_gold/{base_name[:-4]}_gold.csv" if base_name.endswith('.csv') else f"tasks_gold/{base_name}_gold.csv"
+
                   print(f"Gravando arquivo final agregado na Gold: {gold_key}")
                   s3.put_object(
                       Bucket=GOLD_BUCKET,
@@ -298,7 +319,7 @@ Resources:
                       sns.publish(
                           TopicArn=os.environ["TOPIC_ARN"],
                           Subject="Pipeline Gold Executado com Sucesso",
-                          Message=f"A sua Wide Table real foi processada com sucesso na Gold!\n\n"
+                          Message=f"Os dados de projetos e tarefas foram processados na Gold.\n\n"
                                   f"Arquivo gerado: {gold_key}\n"
                                   f"Registros lidos da Silver: {len(rows)}\n"
                                   f"Total de Projetos Calculados de forma única: {len(projetos)}"
@@ -343,7 +364,7 @@ Resources:
       Action: lambda:InvokeFunction
       FunctionName: !GetAtt SilverLambda.Arn
       Principal: s3.amazonaws.com
-        SourceArn: !Sub arn:aws:s3:::${BucketPrefix}-bronze-${AWS::AccountId}
+      SourceArn: !Sub arn:aws:s3:::${BucketPrefix}-bronze-${AWS::AccountId}
 
   PermissionInvokeGoldFromSilverS3:
     Type: AWS::Lambda::Permission
@@ -351,7 +372,7 @@ Resources:
       Action: lambda:InvokeFunction
       FunctionName: !GetAtt GoldLambda.Arn
       Principal: s3.amazonaws.com
-        SourceArn: !Sub arn:aws:s3:::${BucketPrefix}-silver-${AWS::AccountId}
+      SourceArn: !Sub arn:aws:s3:::${BucketPrefix}-silver-${AWS::AccountId}
 
   Subscription:
     Type: AWS::SNS::Subscription
@@ -394,24 +415,6 @@ Resources:
   # =========================================================================
   # ALARMES CLOUDWATCH
   # =========================================================================
-  BronzeLambdaErrorAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmName: !Sub ${NameTag}-bronze-errors
-      AlarmDescription: Erros na Lambda Bronze
-      Namespace: AWS/Lambda
-      MetricName: Errors
-      Dimensions:
-        - Name: FunctionName
-          Value: !Ref BronzeLambda
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      AlarmActions:
-        - !Ref NotificationTopic
-
   SilverLambdaErrorAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -452,16 +455,22 @@ Resources:
 # SAÍDAS DO MODELO (OUTPUTS)
 # =========================================================================
 Outputs:
-  SourceBucketName:
-    Value: !Ref SourceBucket
   BronzeBucketName:
     Value: !Ref BronzeBucket
+    Export:
+      Name: !Sub ${NameTag}-bronze-bucket
+  LambdaArtifactBucketName:
+    Value: !Ref LambdaArtifactBucket
+    Export:
+      Name: !Sub ${NameTag}-lambda-artifacts-bucket
+  NotificationTopicArn:
+    Value: !Ref NotificationTopic
+    Export:
+      Name: !Sub ${NameTag}-notification-topic-arn
   SilverBucketName:
     Value: !Ref SilverBucket
   GoldBucketName:
     Value: !Ref GoldBucket
-  BronzeLambdaName:
-    Value: !Ref BronzeLambda
   SilverLambdaName:
     Value: !Ref SilverLambda
   GoldLambdaName:

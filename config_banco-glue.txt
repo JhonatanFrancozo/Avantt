@@ -1,56 +1,30 @@
+-- O crawler do stack Storage cria a tabela Glue em tarefas.tasks_gold.
+-- Use este schema para criação manual, se necessário.
+-- Substitua <BUCKET_PREFIX> e <ACCOUNT_ID> pelos valores do stack Storage.
 CREATE EXTERNAL TABLE tarefas.tasks_gold (
-  issue_key STRING,
-  project_key STRING,
-  person_key STRING,
-  time_log_delta_minutes STRING,
-  time_log_start_date STRING,
-  data STRING,
-  atrasada STRING,
-  dias_restantes STRING
+  project_id STRING,
+  project STRING,
+  project_status STRING,
+  total_tarefas INT,
+  total_horas_estimadas DOUBLE,
+  tarefas_atrasadas INT,
+  data_processamento STRING
 )
-PARTITIONED BY (date STRING)
 ROW FORMAT SERDE 'org.apache.hadoop.hive.serde2.OpenCSVSerde'
 WITH SERDEPROPERTIES (
   'separatorChar' = ',',
   'quoteChar' = '"'
 )
-LOCATION 's3://avantt-gold/tasks_gold/'
-TBLPROPERTIES (
-  "skip.header.line.count"="1",
-  "use.null.for.invalid.data"="true"
-);
-
-MSCK REPAIR TABLE tarefas.tasks_gold;
-
-SELECT * 
-FROM tarefas.tasks_gold 
-LIMIT 10;
-
-CREATE OR REPLACE VIEW tarefas.tasks_gold_clean AS
-SELECT
-  issue_key,
-  project_key,
-  person_key,
-
-  TRY_CAST(time_log_delta_minutes AS DOUBLE) AS time_log_delta_minutes,
-
-  TRY_CAST(data AS TIMESTAMP) AS data,
-
-  TRY_CAST(atrasada AS INTEGER) AS atrasada,
-
-  TRY_CAST(dias_restantes AS INTEGER) AS dias_restantes,
-
-  date
-
-FROM tarefas.tasks_gold;
-
-SELECT *
-FROM tarefas.tasks_gold_clean
-LIMIT 10;
+STORED AS TEXTFILE
+LOCATION 's3://<BUCKET_PREFIX>-gold-<ACCOUNT_ID>/tasks_gold/'
+TBLPROPERTIES ('skip.header.line.count' = '1');
 
 SELECT
-  date,
-  AVG(time_log_delta_minutes) AS tempo_medio
-FROM tarefas.tasks_gold_clean
-GROUP BY date
-ORDER BY date;
+  project,
+  project_status,
+  total_tarefas,
+  total_horas_estimadas,
+  tarefas_atrasadas,
+  data_processamento
+FROM tarefas.tasks_gold
+ORDER BY tarefas_atrasadas DESC;

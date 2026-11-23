@@ -13,6 +13,11 @@ Parameters:
   NameTag:
     Type: String
     Default: avantt
+  # CIDR to allow SSH (port 22) for Instance Connect or your IP. Default is EC2 Instance Connect range.
+  SshSourceCidr:
+    Type: String
+    Default: 18.206.107.24/29
+    Description: CIDR allowed to access SSH (port 22) to instances. Change if you want to restrict to your IP.
 
 Resources:
   ALBSecurityGroup:
@@ -29,6 +34,10 @@ Resources:
         - IpProtocol: tcp
           FromPort: 443
           ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 8081
+          ToPort: 8082
           CidrIp: 0.0.0.0/0
       SecurityGroupEgress:
         - IpProtocol: -1
@@ -51,6 +60,11 @@ Resources:
           FromPort: 80
           ToPort: 80
           SourceSecurityGroupId: !Ref ALBSecurityGroup
+        # permite SSH para administração (padrão: faixa do EC2 Instance Connect)
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref SshSourceCidr
       SecurityGroupEgress:
         - IpProtocol: -1
           FromPort: 0
@@ -71,6 +85,11 @@ Resources:
           FromPort: 8080
           ToPort: 8080
           SourceSecurityGroupId: !Ref ALBSecurityGroup
+        # permite SSH para administração dos backends também (padrão: faixa do EC2 Instance Connect)
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref SshSourceCidr
       SecurityGroupEgress:
         - IpProtocol: -1
           FromPort: 0
@@ -101,6 +120,42 @@ Resources:
         - Key: Name
           Value: !Sub ${NameTag}-sg-rds
 
+  FrontendToRdsMySQLIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      Description: Allow frontend instances to connect to RDS MySQL
+      GroupId: !Ref RDSSecurityGroup
+      IpProtocol: tcp
+      FromPort: 3306
+      ToPort: 3306
+      SourceSecurityGroupId: !Ref FrontendSecurityGroup
+
+  CloudShellSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: Avantt-CloudShell-SG
+      GroupDescription: Allow CloudShell VPC environment to connect to Avantt RDS MySQL
+      VpcId: !ImportValue
+        'Fn::Sub': '${NameTag}-vpc-id'
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 3306
+          ToPort: 3306
+          DestinationSecurityGroupId: !Ref RDSSecurityGroup
+      Tags:
+        - Key: Name
+          Value: Avantt-CloudShell-SG
+
+  CloudShellToRdsMySQLIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      Description: Allow CloudShell VPC environment to connect to RDS MySQL
+      GroupId: !Ref RDSSecurityGroup
+      IpProtocol: tcp
+      FromPort: 3306
+      ToPort: 3306
+      SourceSecurityGroupId: !Ref CloudShellSecurityGroup
+
 Outputs:
   ALBSecurityGroupId:
     Description: ALB security group id
@@ -125,3 +180,7 @@ Outputs:
     Value: !Ref RDSSecurityGroup
     Export:
       Name: !Sub ${NameTag}-sg-rds
+
+  CloudShellSecurityGroupId:
+    Description: Security group to associate with the CloudShell VPC environment
+    Value: !Ref CloudShellSecurityGroup

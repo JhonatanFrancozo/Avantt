@@ -14,6 +14,7 @@
 #   garantindo que novas instâncias façam `docker pull` das imagens.
 # - As imagens Docker são hard-coded no user-data:
 #     - kevellyoliveira/avantt-front:latest
+#     - kevellyoliveira/avantt-front-2:latest
 #     - kevellyoliveira/avantt-backend:latest
 #   Recomenda-se usar tags de versão no lugar de `:latest` em ambientes de produção.
 AWSTemplateFormatVersion: '2010-09-09'
@@ -46,10 +47,10 @@ Parameters:
   # Backend ASG capacity and scaling
   BackMinCapacity:
     Type: Number
-    Default: 1
+    Default: 2
   BackDesiredCapacity:
     Type: Number
-    Default: 1
+    Default: 2
   BackMaxCapacity:
     Type: Number
     Default: 3
@@ -77,23 +78,40 @@ Parameters:
     Default: ""
     Description: "Token to force redeploy of LaunchTemplate and trigger image pull. Set to a timestamp (e.g. $(date +%s))."
 
+  RdsExportCodeKey:
+    Type: String
+    Description: "S3 key of the packaged RDS export Lambda deployment artifact."
+  RdsExportScheduleExpression:
+    Type: String
+    Default: rate(1 day)
+    Description: "EventBridge schedule expression for exporting database data to Bronze."
+
   # RDS parameters
   DBName:
     Type: String
-    Default: tarefas
+    Default: sistema_gestao
   DBUser:
     Type: String
     Default: labadmin
   DBPassword:
     Type: String
     NoEcho: true
-    Description: "Senha do usuário do banco (fornecer ao criar a stack)."
+    MinLength: 8
+    AllowedPattern: '^[!-!#-.0-?A-~]{8,}$'
+    ConstraintDescription: "Use ao menos 8 caracteres ASCII imprimíveis, sem espaço, barra (/), arroba (@) ou aspas duplas."
+    Description: "Senha do usuário do banco: mínimo de 8 caracteres ASCII imprimíveis; não pode conter espaço, /, @ ou aspas duplas."
   DBInstanceClass:
     Type: String
     Default: db.t3.micro
   DBAllocatedStorage:
     Type: Number
     Default: 20
+  DBPrimaryAvailabilityZone:
+    Type: String
+    Default: us-east-1a
+  DBReplicaAvailabilityZone:
+    Type: String
+    Default: us-east-1b
 
   # Optional: use an existing IAM instance profile (e.g. one associated with your LabRole)
   ExistingIamInstanceProfileName:
@@ -101,8 +119,14 @@ Parameters:
     Default: ""
     Description: "Optional name of an existing IAM Instance Profile to use for EC2 instances. If provided, the template will not create a new EC2 role/profile."
 
+  ExistingRdsExportLambdaRoleArn:
+    Type: String
+    Default: ""
+    Description: "Optional ARN of an existing Lambda execution role. It must trust lambda.amazonaws.com and allow Secrets Manager read and S3 writes to the Bronze exports prefix."
+
 Conditions:
   CreateEC2InstanceProfile: !Equals [ !Ref ExistingIamInstanceProfileName, "" ]
+  CreateRdsExportLambdaRole: !Equals [ !Ref ExistingRdsExportLambdaRoleArn, "" ]
 
 Resources:
   # IAM role + profile for EC2 instances (necessário para SSM/CloudWatch)
@@ -122,6 +146,16 @@ Resources:
         - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
         - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
         - arn:aws:iam::aws:policy/CloudWatchFullAccess
+      # Inline policy to allow EC2 instances to read the DB password from Secrets Manager
+      Policies:
+        - PolicyName: AllowSecretsManagerRead
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource: !Ref DatabasePasswordSecret
 
   EC2InstanceProfile:
     Condition: CreateEC2InstanceProfile
@@ -159,6 +193,37 @@ Resources:
       HealthCheckProtocol: HTTP
       HealthCheckPath: /
       TargetType: instance
+      TargetGroupAttributes:
+        - Key: stickiness.enabled
+          Value: 'true'
+        - Key: stickiness.type
+          Value: lb_cookie
+        - Key: stickiness.lb_cookie.duration_seconds
+          Value: '3600'
+
+  FrontTargetGroupV1:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub ${NameTag}-tg-front-v1
+      Port: !Ref FrontendHostPort
+      Protocol: HTTP
+      VpcId: !ImportValue
+        'Fn::Sub': '${NameTag}-vpc-id'
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /
+      TargetType: instance
+
+  FrontTargetGroupV2:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub ${NameTag}-tg-front-v2
+      Port: !Ref FrontendHostPort
+      Protocol: HTTP
+      VpcId: !ImportValue
+        'Fn::Sub': '${NameTag}-vpc-id'
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /
+      TargetType: instance
 
   BackTargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
@@ -181,6 +246,26 @@ Resources:
       DefaultActions:
         - Type: forward
           TargetGroupArn: !Ref FrontTargetGroup
+
+  ListenerFrontendV1:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref ApplicationLoadBalancer
+      Port: 8081
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref FrontTargetGroupV1
+
+  ListenerFrontendV2:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref ApplicationLoadBalancer
+      Port: 8082
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref FrontTargetGroupV2
 
   # Rule: route /api/* to backend target group
   ListenerRuleApi:
@@ -232,6 +317,40 @@ Resources:
             docker pull kevellyoliveira/avantt-front:latest || true
             docker run -d --restart unless-stopped --name frontend -p ${FrontendHostPort}:${FrontendContainerPort} kevellyoliveira/avantt-front:latest || true
 
+  # Alternate frontend LaunchTemplate to run the second frontend image on one instance
+  FrontLaunchTemplateAlt:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub ${NameTag}-lt-front-alt
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: t3.micro
+        KeyName: !Ref KeyName
+        IamInstanceProfile:
+          Name: !If [ CreateEC2InstanceProfile, !Ref EC2InstanceProfile, !Ref ExistingIamInstanceProfileName ]
+        SecurityGroupIds:
+          - !ImportValue
+            'Fn::Sub': '${NameTag}-sg-front'
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash -xe
+            if command -v yum >/dev/null 2>&1; then
+              yum update -y || true
+              yum install -y docker || true
+            elif command -v apt-get >/dev/null 2>&1; then
+              apt-get update -y || true
+              apt-get install -y docker.io || true
+            fi
+            systemctl enable docker || true
+            systemctl start docker || true
+            usermod -aG docker ec2-user || usermod -aG docker ubuntu || true
+
+            # Frontend (alternate) container (image hard-coded)
+            echo "DEPLOY_TOKEN=${DeployToken}" > /etc/stack-deploy-token || true
+            docker rm -f frontend || true
+            docker pull kevellyoliveira/avantt-front-2:latest || true
+            docker run -d --restart unless-stopped --name frontend -p ${FrontendHostPort}:${FrontendContainerPort} kevellyoliveira/avantt-front-2:latest || true
+
   # Launch template for backend instances
   BackLaunchTemplate:
     Type: AWS::EC2::LaunchTemplate
@@ -247,25 +366,48 @@ Resources:
           - !ImportValue
             'Fn::Sub': '${NameTag}-sg-back'
         UserData:
-          Fn::Base64: !Sub |
-            #!/bin/bash -xe
-            if command -v yum >/dev/null 2>&1; then
-              yum update -y || true
-              yum install -y docker || true
-            elif command -v apt-get >/dev/null 2>&1; then
-              apt-get update -y || true
-              apt-get install -y docker.io || true
-            fi
-            systemctl enable docker || true
-            systemctl start docker || true
-            usermod -aG docker ec2-user || usermod -aG docker ubuntu || true
+          Fn::Base64:
+            Fn::Sub:
+              - |
+                #!/bin/bash -xe
+                if command -v yum >/dev/null 2>&1; then
+                  yum update -y || true
+                  yum install -y docker aws-cli || true
+                elif command -v apt-get >/dev/null 2>&1; then
+                  apt-get update -y || true
+                  apt-get install -y docker.io awscli || true
+                fi
+                systemctl enable docker || true
+                systemctl start docker || true
+                usermod -aG docker ec2-user || usermod -aG docker ubuntu || true
 
-            # Backend container (image hard-coded)
-            # write deploy token so changes to DeployToken cause LaunchTemplate to change
-            echo "DEPLOY_TOKEN=${DeployToken}" > /etc/stack-deploy-token || true
-            docker rm -f backend || true
-            docker pull kevellyoliveira/avantt-backend:latest || true
-            docker run -d --restart unless-stopped --name backend -p ${BackendHostPort}:${BackendContainerPort} kevellyoliveira/avantt-backend:latest || true
+                # Backend container (image hard-coded)
+                # write deploy token so changes to DeployToken cause LaunchTemplate to change
+                echo "DEPLOY_TOKEN=${DeployToken}" > /etc/stack-deploy-token || true
+                docker rm -f backend || true
+                docker pull kevellyoliveira/avantt-backend:latest || true
+
+                # fetch DB password from Secrets Manager using the instance role
+                # try a few times in case IAM/metadata isn't ready yet
+                DB_PASSWORD=""
+                for i in 1 2 3 4 5; do
+                  DB_PASSWORD=$(aws secretsmanager get-secret-value --secret-id ${DBSecretArn} --region ${AWS::Region} --query SecretString --output text 2>/dev/null) && break || sleep 5
+                done
+
+                if [ -z "$DB_PASSWORD" ]; then
+                  echo "WARN: could not retrieve DB password from Secrets Manager; backend may fail to connect" >&2
+                fi
+
+                docker run -d --restart unless-stopped --name backend \
+                  -p ${BackendHostPort}:${BackendContainerPort} \
+                  -e SPRING_DATASOURCE_URL="jdbc:mysql://${DBHost}:3306/${DBName}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC" \
+                  -e SPRING_DATASOURCE_USERNAME=${DBUser} \
+                  -e SPRING_DATASOURCE_PASSWORD="$DB_PASSWORD" \
+                  kevellyoliveira/avantt-backend:latest || true
+              - DBHost: !GetAtt PrimaryDB.Endpoint.Address
+                DBName: !Ref DBName
+                DBUser: !Ref DBUser
+                DBSecretArn: !Ref DatabasePasswordSecret
 
   # AutoScaling Group - Frontend
   FrontAutoScalingGroup:
@@ -285,6 +427,35 @@ Resources:
           'Fn::Sub': '${NameTag}-public-subnet-b'
       TargetGroupARNs:
         - !Ref FrontTargetGroup
+        - !Ref FrontTargetGroupV1
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 120
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MinInstancesInService: 1
+        MaxBatchSize: 1
+        PauseTime: PT0S
+        WaitOnResourceSignals: false
+
+  # AutoScaling Group - Frontend (alternate) - runs the second frontend image
+  FrontAutoScalingGroupAlt:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      AutoScalingGroupName: !Sub ${NameTag}-asg-front-alt
+      LaunchTemplate:
+        LaunchTemplateId: !Ref FrontLaunchTemplateAlt
+        Version: !GetAtt FrontLaunchTemplateAlt.LatestVersionNumber
+      MinSize: 1
+      MaxSize: 1
+      DesiredCapacity: 1
+      VPCZoneIdentifier:
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-public-subnet-a'
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-public-subnet-b'
+      TargetGroupARNs:
+        - !Ref FrontTargetGroup
+        - !Ref FrontTargetGroupV2
       HealthCheckType: ELB
       HealthCheckGracePeriod: 120
     UpdatePolicy:
@@ -354,6 +525,12 @@ Resources:
         - !ImportValue
           'Fn::Sub': '${NameTag}-private-subnet-b'
 
+  DatabasePasswordSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: !Sub Password for the ${NameTag} RDS database
+      SecretString: !Ref DBPassword
+
   # RDS Primary
   PrimaryDB:
     Type: AWS::RDS::DBInstance
@@ -372,6 +549,7 @@ Resources:
       DBSubnetGroupName: !Ref DBSubnetGroup
       PubliclyAccessible: false
       MultiAZ: false
+      AvailabilityZone: !Ref DBPrimaryAvailabilityZone
 
   # RDS Read Replica
   ReadReplicaDB:
@@ -380,11 +558,175 @@ Resources:
       DBInstanceIdentifier: !Sub ${NameTag}-db-replica
       SourceDBInstanceIdentifier: !Ref PrimaryDB
       DBInstanceClass: !Ref DBInstanceClass
+      AvailabilityZone: !Ref DBReplicaAvailabilityZone
+
+  RdsExportSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: !Sub ${NameTag} RDS export Lambda
+      VpcId: !ImportValue
+        'Fn::Sub': '${NameTag}-vpc-id'
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub ${NameTag}-sg-rds-export
+
+  RdsExportDatabaseIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !ImportValue
+        'Fn::Sub': '${NameTag}-sg-rds'
+      IpProtocol: tcp
+      FromPort: 3306
+      ToPort: 3306
+      SourceSecurityGroupId: !Ref RdsExportSecurityGroup
+
+  SecretsManagerEndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: !Sub ${NameTag} Secrets Manager VPC endpoint
+      VpcId: !ImportValue
+        'Fn::Sub': '${NameTag}-vpc-id'
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          SourceSecurityGroupId: !Ref RdsExportSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub ${NameTag}-sg-secrets-endpoint
+
+  SecretsManagerVpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      VpcId: !ImportValue
+        'Fn::Sub': '${NameTag}-vpc-id'
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.secretsmanager
+      PrivateDnsEnabled: true
+      SubnetIds:
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-private-subnet-a'
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-private-subnet-b'
+      SecurityGroupIds:
+        - !Ref SecretsManagerEndpointSecurityGroup
+
+  RdsExportLambdaRole:
+    Condition: CreateRdsExportLambdaRole
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
+      Policies:
+        - PolicyName: WriteBronzeAndReadDatabasePassword
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  - !Sub
+                    - arn:aws:s3:::${BronzeBucketName}/exports/*
+                    - BronzeBucketName: !ImportValue
+                        'Fn::Sub': '${NameTag}-bronze-bucket'
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource: !Ref DatabasePasswordSecret
+
+  RdsExportLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub ${NameTag}-rds-to-bronze
+      Runtime: python3.12
+      Handler: index.lambda_handler
+      Role: !If [ CreateRdsExportLambdaRole, !GetAtt RdsExportLambdaRole.Arn, !Ref ExistingRdsExportLambdaRoleArn ]
+      MemorySize: 512
+      Timeout: 900
+      Environment:
+        Variables:
+          DB_HOST: !GetAtt ReadReplicaDB.Endpoint.Address
+          DB_NAME: !Ref DBName
+          DB_USER: !Ref DBUser
+          DB_PASSWORD_SECRET_ARN: !Ref DatabasePasswordSecret
+          BRONZE_BUCKET: !ImportValue
+            'Fn::Sub': '${NameTag}-bronze-bucket'
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref RdsExportSecurityGroup
+        SubnetIds:
+          - !ImportValue
+            'Fn::Sub': '${NameTag}-private-subnet-a'
+          - !ImportValue
+            'Fn::Sub': '${NameTag}-private-subnet-b'
+      Code:
+        S3Bucket: !ImportValue
+          'Fn::Sub': '${NameTag}-lambda-artifacts-bucket'
+        S3Key: !Ref RdsExportCodeKey
+
+  RdsExportSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub ${NameTag}-rds-export
+      Description: Exporta projetos e tarefas da réplica RDS para o bucket Bronze.
+      ScheduleExpression: !Ref RdsExportScheduleExpression
+      State: ENABLED
+      Targets:
+        - Id: RdsExportLambda
+          Arn: !GetAtt RdsExportLambda.Arn
+
+  AllowEventBridgeInvokeRdsExport:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref RdsExportLambda
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt RdsExportSchedule.Arn
+
+  RdsExportLambdaErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${NameTag}-rds-export-errors
+      AlarmDescription: Erros na exportação de dados do RDS para Bronze.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref RdsExportLambda
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !ImportValue
+          'Fn::Sub': '${NameTag}-notification-topic-arn'
 
 Outputs:
   LoadBalancerDNS:
-    Description: ALB DNS name
-    Value: !GetAtt ApplicationLoadBalancer.DNSName
+    Description: Frontend URL (HTTP)
+    Value: !Sub 'http://${ApplicationLoadBalancer.DNSName}'
+
+  FrontendV1URL:
+    Description: URL for the avantt-front image
+    Value: !Sub 'http://${ApplicationLoadBalancer.DNSName}:8081'
+
+  FrontendV2URL:
+    Description: URL for the avantt-front-2 image
+    Value: !Sub 'http://${ApplicationLoadBalancer.DNSName}:8082'
 
   FrontTargetGroupArn:
     Description: Frontend target group ARN
@@ -401,3 +743,7 @@ Outputs:
   ReadReplicaEndpoint:
     Description: RDS read replica endpoint
     Value: !GetAtt ReadReplicaDB.Endpoint.Address
+
+  RdsExportLambdaName:
+    Description: Lambda that exports project and task data from the read replica to Bronze
+    Value: !Ref RdsExportLambda
