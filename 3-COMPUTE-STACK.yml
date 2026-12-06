@@ -24,6 +24,33 @@ Parameters:
   NameTag:
     Type: String
     Default: avantt
+  PublicDomainName:
+    Type: String
+    Default: app.avantt.gleeze.com
+    Description: "Public DNS name used for the application URL."
+  FrontendV1DomainName:
+    Type: String
+    Default: v1.avantt.gleeze.com
+    Description: "HTTPS hostname routed to the first frontend version."
+  FrontendV2DomainName:
+    Type: String
+    Default: v2.avantt.gleeze.com
+    Description: "HTTPS hostname routed to the second frontend version."
+  FrontendV1CertificateArn:
+    Type: String
+    Default: ""
+    Description: "Issued ACM certificate ARN for FrontendV1DomainName."
+  FrontendV2CertificateArn:
+    Type: String
+    Default: ""
+    Description: "Issued ACM certificate ARN for FrontendV2DomainName."
+  EnableHttps:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: "Set to true after both frontend ACM certificates have been issued."
   KeyName:
     Type: AWS::EC2::KeyPair::KeyName
   AmiId:
@@ -73,6 +100,16 @@ Parameters:
     Type: Number
     Default: 8080
 
+  MailUsername:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+    ConstraintDescription: "Informe um endereço de e-mail válido."
+    Description: "Endereço Gmail/Google Workspace usado pelo backend para envio SMTP."
+  MailPassword:
+    Type: String
+    NoEcho: true
+    Description: "Senha SMTP da conta usada pelo backend."
+
   DeployToken:
     Type: String
     Default: ""
@@ -83,13 +120,16 @@ Parameters:
     Description: "S3 key of the packaged RDS export Lambda deployment artifact."
   RdsExportScheduleExpression:
     Type: String
-    Default: rate(1 day)
+    Default: rate(30 minutes)
     Description: "EventBridge schedule expression for exporting database data to Bronze."
 
   # RDS parameters
   DBName:
     Type: String
     Default: sistema_gestao
+    AllowedValues:
+      - sistema_gestao
+    Description: "O Avantt_BD_v5.sql inicializa o banco sistema_gestao."
   DBUser:
     Type: String
     Default: labadmin
@@ -100,6 +140,11 @@ Parameters:
     AllowedPattern: '^[!-!#-.0-?A-~]{8,}$'
     ConstraintDescription: "Use ao menos 8 caracteres ASCII imprimíveis, sem espaço, barra (/), arroba (@) ou aspas duplas."
     Description: "Senha do usuário do banco: mínimo de 8 caracteres ASCII imprimíveis; não pode conter espaço, /, @ ou aspas duplas."
+  DBSeedS3Key:
+    Type: String
+    Default: database/Avantt_BD_v5.sql
+    AllowedPattern: '^database/[A-Za-z0-9._/-]+$'
+    Description: "Chave do arquivo SQL de inicialização no bucket LambdaArtifactBucket."
   DBInstanceClass:
     Type: String
     Default: db.t3.micro
@@ -127,6 +172,16 @@ Parameters:
 Conditions:
   CreateEC2InstanceProfile: !Equals [ !Ref ExistingIamInstanceProfileName, "" ]
   CreateRdsExportLambdaRole: !Equals [ !Ref ExistingRdsExportLambdaRoleArn, "" ]
+  UseAcmCertificate: !Equals [ !Ref EnableHttps, "true" ]
+
+Rules:
+  CertificatesRequiredForHttps:
+    RuleCondition: !Equals [ !Ref EnableHttps, "true" ]
+    Assertions:
+      - Assert: !Not [ !Equals [ !Ref FrontendV1CertificateArn, "" ] ]
+        AssertDescription: "Provide an issued ACM certificate ARN for the v1 frontend when EnableHttps is true."
+      - Assert: !Not [ !Equals [ !Ref FrontendV2CertificateArn, "" ] ]
+        AssertDescription: "Provide an issued ACM certificate ARN for the v2 frontend when EnableHttps is true."
 
 Resources:
   # IAM role + profile for EC2 instances (necessário para SSM/CloudWatch)
@@ -155,7 +210,17 @@ Resources:
               - Effect: Allow
                 Action:
                   - secretsmanager:GetSecretValue
-                Resource: !Ref DatabasePasswordSecret
+                Resource:
+                  - !Ref DatabasePasswordSecret
+                  - !Ref MailCredentialsSecret
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource:
+                  - !Sub
+                    - 'arn:${AWS::Partition}:s3:::${ArtifactBucket}/database/*'
+                    - ArtifactBucket: !ImportValue
+                        'Fn::Sub': '${NameTag}-lambda-artifacts-bucket'
 
   EC2InstanceProfile:
     Condition: CreateEC2InstanceProfile
@@ -247,6 +312,64 @@ Resources:
         - Type: forward
           TargetGroupArn: !Ref FrontTargetGroup
 
+  ListenerHTTPS:
+    Condition: UseAcmCertificate
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref ApplicationLoadBalancer
+      Port: 443
+      Protocol: HTTPS
+      Certificates:
+        - CertificateArn: !Ref FrontendV1CertificateArn
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref FrontTargetGroup
+
+  ListenerCertificateFrontendV2:
+    Condition: UseAcmCertificate
+    Type: AWS::ElasticLoadBalancingV2::ListenerCertificate
+    Properties:
+      ListenerArn: !Ref ListenerHTTPS
+      Certificates:
+        - CertificateArn: !Ref FrontendV2CertificateArn
+
+  ListenerRuleRedirectFrontendV1:
+    Condition: UseAcmCertificate
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ListenerHTTP
+      Priority: 1
+      Actions:
+        - Type: redirect
+          RedirectConfig:
+            Protocol: HTTPS
+            Port: '443'
+            StatusCode: HTTP_301
+      Conditions:
+        - Field: host-header
+          HostHeaderConfig:
+            Values:
+              - !Ref FrontendV1DomainName
+
+  ListenerRuleRedirectFrontendV2:
+    Condition: UseAcmCertificate
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ListenerHTTP
+      Priority: 2
+      Actions:
+        - Type: redirect
+          RedirectConfig:
+            Protocol: HTTPS
+            Port: '443'
+            StatusCode: HTTP_301
+      Conditions:
+        - Field: host-header
+          HostHeaderConfig:
+            Values:
+              - !Ref FrontendV2DomainName
+
   ListenerFrontendV1:
     Type: AWS::ElasticLoadBalancingV2::Listener
     Properties:
@@ -267,7 +390,7 @@ Resources:
         - Type: forward
           TargetGroupArn: !Ref FrontTargetGroupV2
 
-  # Rule: route /api/* to backend target group
+  # Route API path prefixes to the backend target group
   ListenerRuleApi:
     Type: AWS::ElasticLoadBalancingV2::ListenerRule
     Properties:
@@ -280,6 +403,108 @@ Resources:
         - Field: path-pattern
           Values:
             - "/api/*"
+            - "/auth/*"
+
+  ListenerRuleFrontendV1HTTP:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ListenerHTTP
+      Priority: 20
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref FrontTargetGroupV1
+      Conditions:
+        - Field: host-header
+          HostHeaderConfig:
+            Values:
+              - !Ref FrontendV1DomainName
+
+  ListenerRuleFrontendV2HTTP:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ListenerHTTP
+      Priority: 30
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref FrontTargetGroupV2
+      Conditions:
+        - Field: host-header
+          HostHeaderConfig:
+            Values:
+              - !Ref FrontendV2DomainName
+
+  ListenerRuleApiHTTPS:
+    Condition: UseAcmCertificate
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ListenerHTTPS
+      Priority: 10
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref BackTargetGroup
+      Conditions:
+        - Field: path-pattern
+          Values:
+            - "/api/*"
+            - "/auth/*"
+
+  ListenerRuleFrontendV1HTTPS:
+    Condition: UseAcmCertificate
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ListenerHTTPS
+      Priority: 20
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref FrontTargetGroupV1
+      Conditions:
+        - Field: host-header
+          HostHeaderConfig:
+            Values:
+              - !Ref FrontendV1DomainName
+
+  ListenerRuleFrontendV2HTTPS:
+    Condition: UseAcmCertificate
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ListenerHTTPS
+      Priority: 30
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref FrontTargetGroupV2
+      Conditions:
+        - Field: host-header
+          HostHeaderConfig:
+            Values:
+              - !Ref FrontendV2DomainName
+
+  ListenerRuleApiFrontendV1:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ListenerFrontendV1
+      Priority: 10
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref BackTargetGroup
+      Conditions:
+        - Field: path-pattern
+          Values:
+            - "/api/*"
+            - "/auth/*"
+
+  ListenerRuleApiFrontendV2:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ListenerFrontendV2
+      Priority: 10
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref BackTargetGroup
+      Conditions:
+        - Field: path-pattern
+          Values:
+            - "/api/*"
+            - "/auth/*"
 
   # LaunchTemplate for ASG instances - user data runs docker and starts containers if images provided
   # Launch template for frontend instances
@@ -369,17 +594,161 @@ Resources:
           Fn::Base64:
             Fn::Sub:
               - |
-                #!/bin/bash -xe
+                #!/bin/bash -e
                 if command -v yum >/dev/null 2>&1; then
                   yum update -y || true
-                  yum install -y docker aws-cli || true
+                  yum install -y docker aws-cli mariadb || true
                 elif command -v apt-get >/dev/null 2>&1; then
                   apt-get update -y || true
-                  apt-get install -y docker.io awscli || true
+                  apt-get install -y docker.io awscli mariadb-client || true
                 fi
                 systemctl enable docker || true
                 systemctl start docker || true
                 usermod -aG docker ec2-user || usermod -aG docker ubuntu || true
+
+                # Helper for viewing RDS data through Session Manager.
+                cat > /usr/local/bin/rds-mysql <<'RDS_MYSQL_SCRIPT'
+                #!/bin/bash
+                set -e
+
+                DB_PASSWORD=$(aws secretsmanager get-secret-value \
+                  --secret-id "${DBSecretArn}" \
+                  --region "${AWS::Region}" \
+                  --query SecretString \
+                  --output text)
+
+                MYSQL_CONFIG=$(mktemp)
+                chmod 600 "$MYSQL_CONFIG"
+                trap 'rm -f "$MYSQL_CONFIG"' EXIT
+                cat > "$MYSQL_CONFIG" <<MYSQL_CONFIG_CONTENT
+                [client]
+                host=${DBHost}
+                user=${DBUser}
+                password=$DB_PASSWORD
+                MYSQL_CONFIG_CONTENT
+
+                mysql --defaults-extra-file="$MYSQL_CONFIG" "${DBName}" "$@"
+                RDS_MYSQL_SCRIPT
+                chmod 755 /usr/local/bin/rds-mysql
+
+                # Import the seed only once, and only into a new empty database.
+                DB_PASSWORD=""
+                for i in 1 2 3 4 5; do
+                  DB_PASSWORD=$(aws secretsmanager get-secret-value --secret-id ${DBSecretArn} --region ${AWS::Region} --query SecretString --output text 2>/dev/null) && break || sleep 5
+                done
+
+                if [ -z "$DB_PASSWORD" ]; then
+                  echo "ERROR: could not retrieve DB password from Secrets Manager" >&2
+                  exit 1
+                fi
+
+                command -v mysql >/dev/null 2>&1 || { echo "ERROR: mysql client is unavailable" >&2; exit 1; }
+                SEED_FILE=/tmp/Avantt_BD_v5.sql
+                aws s3 cp "s3://${DBSeedBucket}/${DBSeedS3Key}" "$SEED_FILE"
+
+                MYSQL_CONFIG=$(mktemp)
+                chmod 600 "$MYSQL_CONFIG"
+                cat > "$MYSQL_CONFIG" <<MYSQL_CONFIG_CONTENT
+                [client]
+                host=${DBHost}
+                user=${DBUser}
+                password=$DB_PASSWORD
+                MYSQL_CONFIG_CONTENT
+
+                DB_NAME=${DBName}
+                SEED_OWNER=0
+                finish_seed() {
+                  seed_exit=$?
+                  if [ "$seed_exit" -ne 0 ] && [ "$SEED_OWNER" -eq 1 ]; then
+                    mysql --defaults-extra-file="$MYSQL_CONFIG" --database="$DB_NAME" \
+                      -e "UPDATE _avantt_seed_status SET status='FAILED' WHERE id=1" \
+                      || echo "ERROR: could not record database seed failure" >&2
+                  fi
+                  rm -f "$MYSQL_CONFIG" "$SEED_FILE"
+                  exit "$seed_exit"
+                }
+                trap finish_seed EXIT
+
+                for i in {1..60}; do
+                  if mysql --defaults-extra-file="$MYSQL_CONFIG" --database="$DB_NAME" -e "SELECT 1" >/dev/null 2>&1; then
+                    break
+                  fi
+                  if [ "$i" -eq 60 ]; then
+                    echo "ERROR: RDS did not become ready for SQL connections" >&2
+                    exit 1
+                  fi
+                  sleep 10
+                done
+
+                mysql --defaults-extra-file="$MYSQL_CONFIG" --database="$DB_NAME" <<'SEED_STATUS_SQL'
+                CREATE TABLE IF NOT EXISTS _avantt_seed_status (
+                  id TINYINT NOT NULL PRIMARY KEY,
+                  status VARCHAR(16) NOT NULL
+                );
+                INSERT IGNORE INTO _avantt_seed_status (id, status) VALUES (1, 'PENDING');
+                SEED_STATUS_SQL
+
+                SEED_CLAIM=$(mysql --defaults-extra-file="$MYSQL_CONFIG" --database="$DB_NAME" \
+                  --batch --skip-column-names \
+                  --execute="UPDATE _avantt_seed_status SET status='RUNNING' WHERE id=1 AND status IN ('PENDING', 'FAILED'); SELECT ROW_COUNT();")
+
+                if [ "$SEED_CLAIM" = "1" ]; then
+                  SEED_OWNER=1
+                  OTHER_TABLES=$(mysql --defaults-extra-file="$MYSQL_CONFIG" --batch --skip-column-names \
+                    --execute="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DB_NAME' AND table_name <> '_avantt_seed_status'")
+                  if [ "$OTHER_TABLES" != "0" ]; then
+                    EXISTING_SCHEMA_TABLES=$(mysql --defaults-extra-file="$MYSQL_CONFIG" --batch --skip-column-names \
+                      --execute="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DB_NAME' AND table_type='BASE TABLE' AND table_name IN ('organizacao', 'perfil', 'usuario', 'cliente', 'projeto', 'projeto_usuario', 'sprint', 'sprint_usuario', 'status_tarefa', 'prioridade', 'tarefa', 'tarefa_usuario', 'tag', 'tarefa_tag', 'projeto_marco', 'projeto_risco')")
+                    EXISTING_SCHEMA_VIEWS=$(mysql --defaults-extra-file="$MYSQL_CONFIG" --batch --skip-column-names \
+                      --execute="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DB_NAME' AND table_type='VIEW' AND table_name IN ('vw_status_distribution', 'vw_hours_estimated_by_project')")
+                    if [ "$EXISTING_SCHEMA_TABLES" != "16" ] || [ "$EXISTING_SCHEMA_VIEWS" != "2" ]; then
+                      echo "ERROR: refusing to import Avantt_BD_v5.sql into a non-empty database with an incomplete schema" >&2
+                      exit 1
+                    fi
+                    echo "Complete Avantt schema already exists; skipping database import"
+                  else
+                    mysql --defaults-extra-file="$MYSQL_CONFIG" < "$SEED_FILE"
+                  fi
+
+                  mysql --defaults-extra-file="$MYSQL_CONFIG" --database="$DB_NAME" \
+                    -e "UPDATE _avantt_seed_status SET status='DONE' WHERE id=1"
+                  SEED_OWNER=0
+                else
+                  SEED_STATUS=""
+                  for i in {1..360}; do
+                    SEED_STATUS=$(mysql --defaults-extra-file="$MYSQL_CONFIG" --database="$DB_NAME" \
+                      --batch --skip-column-names --execute="SELECT status FROM _avantt_seed_status WHERE id=1")
+                    if [ "$SEED_STATUS" = "DONE" ]; then
+                      break
+                    fi
+                    if [ "$SEED_STATUS" = "FAILED" ]; then
+                      echo "ERROR: database seed failed on another backend instance" >&2
+                      exit 1
+                    fi
+                    sleep 10
+                  done
+                  if [ "$SEED_STATUS" != "DONE" ]; then
+                    echo "ERROR: timed out waiting for database seed to finish" >&2
+                    exit 1
+                  fi
+                fi
+
+                MAIL_SECRET_JSON=$(aws secretsmanager get-secret-value \
+                  --secret-id "${MailSecretArn}" \
+                  --region "${AWS::Region}" \
+                  --query SecretString \
+                  --output text)
+                if command -v python3 >/dev/null 2>&1; then
+                  JSON_PYTHON=python3
+                elif command -v python >/dev/null 2>&1; then
+                  JSON_PYTHON=python
+                else
+                  echo "ERROR: Python is required to read SMTP credentials" >&2
+                  exit 1
+                fi
+                MAIL_USERNAME=$(printf '%s' "$MAIL_SECRET_JSON" | "$JSON_PYTHON" -c 'import json,sys; print(json.load(sys.stdin)["MAIL_USERNAME"])')
+                MAIL_PASSWORD=$(printf '%s' "$MAIL_SECRET_JSON" | "$JSON_PYTHON" -c 'import json,sys; print(json.load(sys.stdin)["MAIL_PASSWORD"])')
+                unset MAIL_SECRET_JSON
 
                 # Backend container (image hard-coded)
                 # write deploy token so changes to DeployToken cause LaunchTemplate to change
@@ -387,27 +756,28 @@ Resources:
                 docker rm -f backend || true
                 docker pull kevellyoliveira/avantt-backend:latest || true
 
-                # fetch DB password from Secrets Manager using the instance role
-                # try a few times in case IAM/metadata isn't ready yet
-                DB_PASSWORD=""
-                for i in 1 2 3 4 5; do
-                  DB_PASSWORD=$(aws secretsmanager get-secret-value --secret-id ${DBSecretArn} --region ${AWS::Region} --query SecretString --output text 2>/dev/null) && break || sleep 5
-                done
-
-                if [ -z "$DB_PASSWORD" ]; then
-                  echo "WARN: could not retrieve DB password from Secrets Manager; backend may fail to connect" >&2
-                fi
-
                 docker run -d --restart unless-stopped --name backend \
                   -p ${BackendHostPort}:${BackendContainerPort} \
                   -e SPRING_DATASOURCE_URL="jdbc:mysql://${DBHost}:3306/${DBName}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC" \
                   -e SPRING_DATASOURCE_USERNAME=${DBUser} \
                   -e SPRING_DATASOURCE_PASSWORD="$DB_PASSWORD" \
+                  -e MAIL_USERNAME="$MAIL_USERNAME" \
+                  -e MAIL_PASSWORD="$MAIL_PASSWORD" \
+                  -e CORS_ALLOWED_ORIGINS="https://${FrontendV1DomainName},https://${FrontendV2DomainName}" \
+                  -e SPRING_MAIL_HOST=smtp.gmail.com \
+                  -e SPRING_MAIL_PORT=587 \
+                  -e SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH=true \
+                  -e SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE=true \
                   kevellyoliveira/avantt-backend:latest || true
+                unset MAIL_USERNAME MAIL_PASSWORD
               - DBHost: !GetAtt PrimaryDB.Endpoint.Address
                 DBName: !Ref DBName
                 DBUser: !Ref DBUser
                 DBSecretArn: !Ref DatabasePasswordSecret
+                MailSecretArn: !Ref MailCredentialsSecret
+                DBSeedBucket: !ImportValue
+                  'Fn::Sub': '${NameTag}-lambda-artifacts-bucket'
+                DBSeedS3Key: !Ref DBSeedS3Key
 
   # AutoScaling Group - Frontend
   FrontAutoScalingGroup:
@@ -484,7 +854,7 @@ Resources:
       TargetGroupARNs:
         - !Ref BackTargetGroup
       HealthCheckType: ELB
-      HealthCheckGracePeriod: 120
+      HealthCheckGracePeriod: 900
     UpdatePolicy:
       AutoScalingRollingUpdate:
         MinInstancesInService: 1
@@ -530,6 +900,13 @@ Resources:
     Properties:
       Description: !Sub Password for the ${NameTag} RDS database
       SecretString: !Ref DBPassword
+
+  MailCredentialsSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub ${NameTag}-mail-credentials
+      Description: !Sub SMTP credentials for the ${NameTag} backend
+      SecretString: !Sub '{"MAIL_USERNAME":"${MailUsername}","MAIL_PASSWORD":"${MailPassword}"}'
 
   # RDS Primary
   PrimaryDB:
@@ -594,6 +971,11 @@ Resources:
           FromPort: 443
           ToPort: 443
           SourceSecurityGroupId: !Ref RdsExportSecurityGroup
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          SourceSecurityGroupId: !ImportValue
+            'Fn::Sub': '${NameTag}-sg-back'
       Tags:
         - Key: Name
           Value: !Sub ${NameTag}-sg-secrets-endpoint
@@ -716,17 +1098,29 @@ Resources:
           'Fn::Sub': '${NameTag}-notification-topic-arn'
 
 Outputs:
+  ApplicationURL:
+    Description: Application URL on the existing app hostname
+    Value: !Sub 'http://${PublicDomainName}'
+  LoadBalancerCanonicalDNS:
+    Description: Canonical ALB DNS name to use as the Dynu CNAME target
+    Value: !GetAtt ApplicationLoadBalancer.DNSName
   LoadBalancerDNS:
-    Description: Frontend URL (HTTP)
+    Description: ALB endpoint (HTTP redirects to HTTPS when EnableHttps is true)
     Value: !Sub 'http://${ApplicationLoadBalancer.DNSName}'
 
   FrontendV1URL:
-    Description: URL for the avantt-front image
-    Value: !Sub 'http://${ApplicationLoadBalancer.DNSName}:8081'
+    Description: URL for the v1 frontend; HTTPS when enabled, HTTP otherwise
+    Value: !If
+      - UseAcmCertificate
+      - !Sub 'https://${FrontendV1DomainName}'
+      - !Sub 'http://${FrontendV1DomainName}'
 
   FrontendV2URL:
-    Description: URL for the avantt-front-2 image
-    Value: !Sub 'http://${ApplicationLoadBalancer.DNSName}:8082'
+    Description: URL for the v2 frontend; HTTPS when enabled, HTTP otherwise
+    Value: !If
+      - UseAcmCertificate
+      - !Sub 'https://${FrontendV2DomainName}'
+      - !Sub 'http://${FrontendV2DomainName}'
 
   FrontTargetGroupArn:
     Description: Frontend target group ARN
@@ -747,3 +1141,7 @@ Outputs:
   RdsExportLambdaName:
     Description: Lambda that exports project and task data from the read replica to Bronze
     Value: !Ref RdsExportLambda
+
+  MailCredentialsSecretArn:
+    Description: Secrets Manager ARN containing backend SMTP credentials
+    Value: !Ref MailCredentialsSecret

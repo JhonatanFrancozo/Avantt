@@ -1486,13 +1486,6 @@ CREATE INDEX idx_tarefa_datafim ON tarefa(data_fim);
 CREATE INDEX idx_tarefa_usuario_usuario ON tarefa_usuario(usuario_id);          
                      
                      
-SELECT COUNT(*)
-FROM tarefa t
-INNER JOIN tarefa_usuario tu
-    ON tu.tarefa_id = t.id
-WHERE t.projeto_id = ?
-  AND tu.usuario_id = ?;
-  
   SELECT
     id,
     titulo,
