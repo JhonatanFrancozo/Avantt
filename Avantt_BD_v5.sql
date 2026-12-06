@@ -2,7 +2,9 @@
 -- BANCO DE DADOS - SISTEMA DE GERENCIAMENTO DE PROJETOS E TAREFAS
 -- ============================================================
 
-CREATE DATABASE IF NOT EXISTS sistema_gestao
+DROP DATABASE IF EXISTS sistema_gestao;
+
+CREATE DATABASE sistema_gestao
     CHARACTER SET utf8mb4
     COLLATE utf8mb4_unicode_ci;
 
@@ -127,7 +129,9 @@ CREATE TABLE projeto (
     id INT AUTO_INCREMENT PRIMARY KEY,
 
     organizacao_id INT NOT NULL,
+    criado_por_id INT NULL,
     cliente_id INT NULL,
+    aviso_prazo_enviado_para DATE NULL,
 
     nome VARCHAR(150) NOT NULL,
     descricao TEXT,
@@ -145,7 +149,7 @@ CREATE TABLE projeto (
     data_fim DATE,
 
     horas_estimadas DECIMAL(10,2) DEFAULT 0.00,
-
+    horas_realizadas DECIMAL(10,2) DEFAULT 0.00,
     data_criacao DATETIME DEFAULT CURRENT_TIMESTAMP,
     data_atualizacao DATETIME DEFAULT CURRENT_TIMESTAMP
         ON UPDATE CURRENT_TIMESTAMP,
@@ -273,7 +277,9 @@ INSERT INTO status_tarefa (id, nome, descricao) VALUES
 (1, 'Planejada', 'Tarefa planejada, mas ainda não iniciada'),
 (2, 'Em andamento', 'Tarefa atualmente em execução'),
 (3, 'Concluída', 'Tarefa finalizada'),
-(4, 'Bloqueada', 'Tarefa impedida de continuar');
+(4, 'Bloqueada', 'Tarefa impedida de continuar'),
+(5, 'Revisão', 'Tarefa aguardando revisão'),
+(6, 'Cancelada', 'Tarefa cancelada');
 
 
 -- ============================================================
@@ -311,10 +317,13 @@ CREATE TABLE tarefa (
 
     titulo VARCHAR(200) NOT NULL,
     descricao TEXT,
+    criado_por INT NULL,
+    atribuido_para INT NULL,
 
     story_points INT NULL,
 
     horas_estimadas DECIMAL(10,2) DEFAULT 0.00,
+    horas_realizadas DECIMAL(10,2) DEFAULT 0.00,
 
     is_subtarefa BOOLEAN DEFAULT FALSE,
 
@@ -347,6 +356,13 @@ CREATE TABLE tarefa (
         FOREIGN KEY (tarefa_pai_id)
         REFERENCES tarefa(id)
         ON DELETE SET NULL
+    ,
+    CONSTRAINT fk_tarefa_criado_por
+        FOREIGN KEY (criado_por)
+        REFERENCES usuario(id),
+    CONSTRAINT fk_tarefa_atribuido_para
+        FOREIGN KEY (atribuido_para)
+        REFERENCES usuario(id)
 );
 
 
@@ -1367,12 +1383,6 @@ SELECT DATABASE();
 DESCRIBE usuario;
 SHOW COLUMNS FROM tarefa;
 
-ALTER TABLE tarefa
-ADD COLUMN atribuido_para INT NULL;
-
-CREATE INDEX idx_tarefa_atribuido_para
-ON tarefa (atribuido_para);
-
 DESCRIBE tarefa;
 
 SELECT
@@ -1478,318 +1488,34 @@ FROM usuario u
 LEFT JOIN organizacao o
     ON o.id = u.organizacao_id
 WHERE u.id = 10;
-                                                                                                                                                                             
-CREATE INDEX idx_tarefa_status ON tarefa(status_id);                                                                                                                         
-CREATE INDEX idx_tarefa_projeto ON tarefa(projeto_id);                                                                                                                       
-CREATE INDEX idx_tarefa_sprint ON tarefa(sprint_id);                                                                                                                        
-CREATE INDEX idx_tarefa_datafim ON tarefa(data_fim);                                                                                                                         
-CREATE INDEX idx_tarefa_usuario_usuario ON tarefa_usuario(usuario_id);          
-                     
-                     
-  SELECT
-    id,
-    titulo,
-    projeto_id,
-    sprint_id,
-    atribuido_para
-FROM tarefa
-ORDER BY id DESC;
-SELECT
-    ID,
-    TITULO,
-    ATRIBUIDO_PARA
-FROM TAREFA
-WHERE ATRIBUIDO_PARA = 16;
-
-SELECT
-    ATRIBUIDO_PARA,
-    COUNT(*) AS QUANTIDADE_TAREFAS
-FROM TAREFA
-WHERE ATRIBUIDO_PARA IS NOT NULL
-GROUP BY ATRIBUIDO_PARA
-ORDER BY ATRIBUIDO_PARA;
-
--- ============================================================
--- COMPATIBILIDADE COM BASES CRIADAS ANTES DESTE SCRIPT
--- ============================================================
-
-DROP PROCEDURE IF EXISTS ajustar_schema_compatibilidade;
-DELIMITER $$
-CREATE PROCEDURE ajustar_schema_compatibilidade()
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'organizacao' AND COLUMN_NAME = 'is_ativo'
-    ) THEN
-        ALTER TABLE organizacao ADD COLUMN is_ativo BOOLEAN DEFAULT TRUE;
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'organizacao' AND COLUMN_NAME = 'data_desativacao'
-    ) THEN
-        ALTER TABLE organizacao ADD COLUMN data_desativacao DATETIME NULL;
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cliente' AND COLUMN_NAME = 'is_ativo'
-    ) THEN
-        ALTER TABLE cliente ADD COLUMN is_ativo BOOLEAN DEFAULT TRUE;
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cliente' AND COLUMN_NAME = 'data_desativacao'
-    ) THEN
-        ALTER TABLE cliente ADD COLUMN data_desativacao DATETIME NULL;
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'projeto' AND COLUMN_NAME = 'cor'
-    ) THEN
-        ALTER TABLE projeto ADD COLUMN cor VARCHAR(20) NULL;
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'projeto' AND COLUMN_NAME = 'progresso'
-    ) THEN
-        ALTER TABLE projeto ADD COLUMN progresso INT NOT NULL DEFAULT 0;
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sprint' AND COLUMN_NAME = 'progresso'
-    ) THEN
-        ALTER TABLE sprint ADD COLUMN progresso INT NOT NULL DEFAULT 0;
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'usuario' AND COLUMN_NAME = 'convite_token'
-    ) THEN
-        ALTER TABLE usuario ADD COLUMN convite_token VARCHAR(64) NULL;
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'usuario' AND COLUMN_NAME = 'convite_token_expiry'
-    ) THEN
-        ALTER TABLE usuario ADD COLUMN convite_token_expiry DATETIME NULL;
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'usuario' AND COLUMN_NAME = 'primeiro_acesso_validado'
-    ) THEN
-        ALTER TABLE usuario ADD COLUMN primeiro_acesso_validado BOOLEAN NOT NULL DEFAULT FALSE;
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.STATISTICS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'usuario' AND INDEX_NAME = 'idx_usuario_convite_token'
-    ) THEN
-        CREATE INDEX idx_usuario_convite_token ON usuario(convite_token);
-    END IF;
-END$$
-DELIMITER ;
-
-CALL ajustar_schema_compatibilidade();
-DROP PROCEDURE ajustar_schema_compatibilidade;
-
-UPDATE usuario
-SET primeiro_acesso_validado = TRUE
-WHERE id > 0
-  AND senha IS NOT NULL
-  AND TRIM(senha) <> '';
-
-SELECT
-    ID,
-    NOME,
-    EMAIL
-FROM USUARIO
-WHERE ID = 16;
-
-SELECT *
-FROM USUARIO
-WHERE ID = 16;
-
-
-SELECT
-    PU.PROJETO_ID,
-    PU.USUARIO_ID,
-    P.NOME,
-    P.ORGANIZACAO_ID
-FROM PROJETO_USUARIO PU
-INNER JOIN PROJETO P
-    ON P.ID = PU.PROJETO_ID
-WHERE PU.PROJETO_ID = 9
-  AND PU.USUARIO_ID = 16;
-
-SELECT
-    ID,
-    NOME,
-    ORGANIZACAO_ID
-FROM PROJETO
-ORDER BY ID;
-  
-  
-  select * from projeto;
-  
-DELETE FROM usuario
-WHERE ID = 17;
-
-SELECT
-    id,
-    nome,
-    email,
-    organizacao_id,
-    is_ativo
-FROM usuario
-WHERE email = 'empresaempresaX25@gmail.com';
-
-SELECT
-    id,
-    nome,
-    organizacao_id,
-    status
-FROM projeto
-WHERE organizacao_id = 5;
-
-SELECT
-    id,
-    nome,
-    organizacao_id,
-    status
-FROM projeto
-ORDER BY id;
-
-SELECT id, nome
-FROM perfil
-ORDER BY id;
-
-SELECT
-    u.id,
-    u.nome,
-    u.email,
-    u.organizacao_id,
-    u.perfil_id,
-    p.nome AS perfil,
-    u.cargo,
-    u.papel
-FROM usuario u
-LEFT JOIN perfil p ON p.id = u.perfil_id
-ORDER BY u.id;
-
-SELECT
-    U.ID,
-    U.NOME,
-    U.EMAIL,
-    U.ORGANIZACAO_ID,
-    U.PERFIL_ID,
-    P.NOME AS PERFIL
-FROM USUARIO U
-LEFT JOIN PERFIL P ON P.ID = U.PERFIL_ID
-WHERE U.EMAIL = 'empresaempresax25@gmail.com';
-
-SELECT
-    ORGANIZACAO_ID,
-    COUNT(*) AS QUANTIDADE_PROJETOS
-FROM PROJETO
-GROUP BY ORGANIZACAO_ID
-ORDER BY ORGANIZACAO_ID;
-
-SELECT *
-FROM ORGANIZACAO
-WHERE ID = 5;
-
-SELECT
-    id,
-    nome_fantasia,
-    razao_social,
-    cnpj,
-    email,
-    is_ativo
-FROM organizacao
-WHERE id IN (1, 2, 3, 4, 5)
-ORDER BY id;
-
-SELECT
-    id,
-    organizacao_id
-FROM projeto
-ORDER BY organizacao_id, id;
-
-DESCRIBE ORGANIZACAO;
-
-select * from usuario;
-
-SELECT
-    projeto_id,
-    usuario_id,
-    papel
-FROM projeto_usuario
-ORDER BY usuario_id, projeto_id;
-
-SELECT
-    pu.projeto_id,
-    pu.usuario_id,
-    pu.papel,
-    p.organizacao_id,
-    p.nome
-FROM projeto_usuario pu
-INNER JOIN projeto p
-    ON p.id = pu.projeto_id
-WHERE pu.usuario_id = SEU_ID;
-
-
-SELECT
-    u.id AS usuario_id,
-    u.nome,
-    u.email,
-    u.organizacao_id AS organizacao_usuario,
-    u.perfil_id,
-    pf.nome AS perfil,
-    p.id AS projeto_id,
-    p.nome AS projeto,
-    p.organizacao_id AS organizacao_projeto
-FROM usuario u
-LEFT JOIN perfil pf
-    ON pf.id = u.perfil_id
-LEFT JOIN projeto_usuario pu
-    ON pu.usuario_id = u.id
-LEFT JOIN projeto p
-    ON p.id = pu.projeto_id
-WHERE u.id = 18;
-
-
-select * from usuario;
-SELECT * FROM status_tarefa ORDER BY id;
-
-
-SELECT
-    id,
-    projeto_id,
-    nome,
-    data_inicio,
-    data_fim,
-    progresso
-FROM sprint
-ORDER BY projeto_id, nome, id;
-
-SELECT
-    s.id AS sprint_id,
-    s.nome AS sprint,
-    s.projeto_id,
-    t.id AS tarefa_id,
-    t.titulo AS tarefa,
-    st.nome AS status
-FROM sprint s
-LEFT JOIN tarefa t ON t.sprint_id = s.id
-LEFT JOIN status_tarefa st ON st.id = t.status_id
-ORDER BY s.projeto_id, s.id, t.id;
 -- ============================================================
 -- FIM DO SCRIPT
 -- ============================================================
+
+UPDATE sprint s
+SET s.progresso = (
+    SELECT COALESCE(
+        ROUND(
+            SUM(CASE WHEN st.nome = 'Concluída' THEN 1 ELSE 0 END) * 100.0 /
+            NULLIF(SUM(CASE WHEN st.nome <> 'Cancelada' THEN 1 ELSE 0 END), 0)
+        ),
+        0
+    )
+    FROM tarefa t
+    JOIN status_tarefa st ON st.id = t.status_id
+    WHERE t.sprint_id = s.id
+);
+
+UPDATE projeto p
+SET p.progresso = (
+    SELECT COALESCE(
+        ROUND(
+            SUM(CASE WHEN st.nome = 'Concluída' THEN 1 ELSE 0 END) * 100.0 /
+            NULLIF(SUM(CASE WHEN st.nome <> 'Cancelada' THEN 1 ELSE 0 END), 0)
+        ),
+        0
+    )
+    FROM tarefa t
+    JOIN status_tarefa st ON st.id = t.status_id
+    WHERE t.projeto_id = p.id
+);
